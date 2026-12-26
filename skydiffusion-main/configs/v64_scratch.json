@@ -1,0 +1,18 @@
+{
+  "single": {
+    "depth_min": 180, "depth_max": 360, "depth_bins": 48,
+    "z_min": 700, "z_max": 850, "height_layers": 24,
+    "xy_extent": 128, "grid_size": 96, "feature_channels": 16,
+    "feature_stride": 4, "num_views": 1, "curve_rise": 3.0, "curve_plane_z": 750.0
+  },
+  "sweep": {
+    "plane_z": 750.0, "z_min": 700.0, "z_max": 850.0, "height_bins": 49,
+    "channels": 12, "match_stride": 2, "temperature": 0.0025
+  },
+  "depth": {
+    "depth_min": 180.0, "depth_max": 360.0, "depth_bins": 48,
+    "channels": 8, "feature_stride": 2, "cost_temperature": 0.1
+  },
+  "gaussian": {"voxel_size": 1.0, "hidden_channels": 32, "radius": 3},
+  "tile_size": 8
+}

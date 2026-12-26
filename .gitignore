@@ -1,0 +1,79 @@
+# 本地环境与密钥，保留可分享的配置模板
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+.conda/
+*.pem
+*.key
+
+# WHU-OMVS 原始数据，训练清单保留在 data_splits/ 中
+datasets/
+WHU_OMVS/
+*.exr
+*.pfm
+*.tif
+*.tiff
+*.png
+*.jpg
+*.jpeg
+
+# results 中的 Python 模块和预测清单是训练预检、纠偏和预测的依赖
+/results/**
+!/results/**/
+!/results/**/*.py
+!/results/gs_pair_rank_20261214/replica/replica2.json
+
+# 训练、预测与性能分析输出
+runs/
+outputs/
+prediction/
+predictions/
+checkpoints/
+weights/
+logs/
+wandb/
+tensorboard/
+profiling/
+PROF_*/
+events.out.tfevents.*
+metrics.jsonl
+*.log
+nohup.out
+
+# 模型权重、纠偏参数与中间数组
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.om
+*.bin
+*.npy
+*.npz
+*.pkl
+
+# 打包文件
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+# Python、测试工具与编辑器缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+.ipynb_checkpoints/
+.coverage
+*.egg-info/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

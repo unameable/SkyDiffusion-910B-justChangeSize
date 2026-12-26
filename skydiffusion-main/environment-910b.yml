@@ -1,0 +1,17 @@
+# Linux only. Target: one Ascend 910B3 with 64 GB HBM.
+# Install/source CANN 8.5.x first (CANN 8.5.1 is used by the known 910B3 64G
+# recipe; the official Ascend table uses CANN 8.5.0 with the same torch-npu
+# 2.7.1.post2 branch). Check the installed CANN version before creating this env.
+name: sky910b
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip=25.1
+  - setuptools=75.8
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cpu
+      - torch==2.7.1+cpu ; platform_machine == "x86_64"
+      - torch==2.7.1 ; platform_machine == "aarch64"
+      - torch-npu==2.7.1.post2
+      - -r requirements-910b.txt

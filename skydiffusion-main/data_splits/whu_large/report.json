@@ -1,0 +1,78 @@
+{
+  "train": 4306,
+  "calibration": 16,
+  "areas": {
+    "area1": {
+      "candidates": 1560,
+      "train": 1214,
+      "preserved": 12,
+      "dropped": {
+        "calibration_buffer": 342,
+        "holdout_target": 4
+      },
+      "min_source_gap": 20.41046393603409,
+      "min_union": 0.9120879120879121,
+      "mean_union": 0.9881872657819939
+    },
+    "area4": {
+      "candidates": 900,
+      "train": 660,
+      "preserved": 12,
+      "dropped": {
+        "calibration_buffer": 236,
+        "holdout_target": 4
+      },
+      "min_source_gap": 20.32622942957041,
+      "min_union": 0.9120879120879121,
+      "mean_union": 0.987046287046287
+    },
+    "area5": {
+      "candidates": 2132,
+      "train": 1770,
+      "preserved": 12,
+      "dropped": {
+        "holdout_target": 4,
+        "calibration_buffer": 358
+      },
+      "min_source_gap": 20.21337996725265,
+      "min_union": 0.9230769230769231,
+      "mean_union": 0.9878127522195318
+    },
+    "area6": {
+      "candidates": 945,
+      "train": 662,
+      "preserved": 12,
+      "dropped": {
+        "calibration_buffer": 279,
+        "holdout_target": 4
+      },
+      "min_source_gap": 23.63614424460236,
+      "min_union": 0.978021978021978,
+      "mean_union": 0.9964476611002292
+    }
+  },
+  "selection": {
+    "method": "pose_plane_greedy",
+    "plane_height": 750.0,
+    "grid": [
+      7,
+      13
+    ],
+    "min_view": 0.25,
+    "min_union": 0.75,
+    "min_center_distance": 1.0,
+    "source_ranking": "camera geometry only",
+    "preserved": 48,
+    "calibration_buffer": "XY bounds of source camera frusta from published depth intervals",
+    "gap": 20.0,
+    "gap_units": "WHU world units"
+  },
+  "shared_calibration_frames": 0,
+  "notes": [
+    "Calibration frames excluded by ID and verified relative filename.",
+    "Depth bounds used only for offline partitioning, never as model inputs.",
+    "Plane coverage ignores occlusion. The buffer applies to source views only.",
+    "Training samples may share sources. Areas 2 and 3 are excluded."
+  ],
+  "train_manifest_sha256": "284f6d3551f6b9518a8c7b307aa84f8efa21942980a35d5e729265e77856b05e"
+}
