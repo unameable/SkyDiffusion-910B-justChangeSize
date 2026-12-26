@@ -5,12 +5,12 @@ Run this file from the package root. It loads .env, checks the selected backend
 and data inventory, then calls the existing train_v64.py entry. No archived
 weights are used.
 
-New runs train at native 768x384. Use --split large with a full WHU root for
-streaming batches on one device. Use --resolution legacy to reproduce 192x96.
+New runs use the large WHU manifest and native 768x384 images by default.
+Use --split small for the original 48 groups and --resolution legacy for 192x96.
 
 Examples (after activating the Python/CANN environment):
     python train_910b.py
-    python train_910b.py --split large --batch-size 4 --num-workers 1 --epochs 1
+    python train_910b.py --split small --batch-size 4 --num-workers 1 --epochs 1
     python train_910b.py --branch v64 --epochs 100
     python train_910b.py --resume runs/feedback_...
 """
@@ -216,7 +216,8 @@ def main() -> int:
         "--branch",
         choices=("feedback", "v64", "both"),
         default=DEFAULT_BRANCH,
-        help="feedback = recommended smaller BEV Feedback branch; v64 = V6.4 with DAV2; "
+        help="feedback = ResNet + multi-view attention + geometric matching + BEV Feedback; "
+        "v64 = V6.4 with DAV2; "
         "both = run feedback then v64 (default: %(default)s)",
     )
     parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS,
@@ -269,8 +270,10 @@ def main() -> int:
           f"device={args.device}, branch={args.branch}, epochs={args.epochs}")
     if not args.dry_run:
         print("Checking package inventory...")
+        # Older runs retain their original EXR-only supervision when resumed.
+        mask_options = [] if args.use_depth_masks else ["--legacy-depth"]
         subprocess.run(
-            [sys.executable, "-B", str(DATA_CHECK), "--check", "--split", args.split],
+            [sys.executable, "-B", str(DATA_CHECK), "--check", "--split", args.split, *mask_options],
             cwd=ROOT,
             check=True,
         )
@@ -280,7 +283,7 @@ def main() -> int:
             print("Running full self-check...")
             subprocess.run(
                 [sys.executable, "-B", str(FULL_CHECK), "--device", args.device, "--all",
-                 "--split", args.split, "--resolution", args.resolution],
+                 "--split", args.split, "--resolution", args.resolution, *mask_options],
                 cwd=ROOT,
                 check=True,
             )

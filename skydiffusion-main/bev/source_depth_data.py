@@ -18,18 +18,22 @@ def sample_native_depth(depth, valid, output_hw):
 
 class SourceDepthDataset(WHUOMVSDataset):
     def __init__(self, root, manifest, split, image_hw=NATIVE_HW, feature_stride=2,
-                 include_supervision=True):
+                 include_supervision=True, *, use_depth_masks=True):
         if (feature_stride not in (1,2,4) or len(image_hw)!=2 or
                 min(image_hw)<1 or any(s%feature_stride for s in image_hw)):
             raise ValueError('Invalid image size or feature stride')
         super().__init__(root,manifest,split,include_supervision,image_hw,num_views=3)
         self.output_hw = tuple(s//feature_stride for s in image_hw)
+        self.coarse_hw = tuple((s + 1) // 2 for s in self.output_hw)
+        self.use_depth_masks = use_depth_masks
 
     def __getitem__(self,index):
         sample=self.samples[index]
         images, cameras, poses, labels, masks = [],[],[],[],[]
+        coarse_labels, coarse_masks = [], []
         for rec in sample['sources'][:3]:
-            frame=load_frame(self.root/sample['area'],rec,self.include_supervision)
+            frame=load_frame(self.root/sample['area'],rec,self.include_supervision,
+                             use_depth_mask=self.use_depth_masks)
             old_hw=frame['rgb'].shape[:2]
             image, K = frame['rgb'], frame['K']
             if old_hw != tuple(self.image_hw):
@@ -43,8 +47,15 @@ class SourceDepthDataset(WHUOMVSDataset):
             if self.include_supervision:
                 depth,valid=sample_native_depth(frame['depth'],frame['depth_valid'],self.output_hw)
                 labels.append(depth);masks.append(valid)
+                # Sampling a second time from the fine grid shifts the chosen
+                # centre at even strides. Use the native EXR for both scales.
+                coarse, keep = sample_native_depth(frame['depth'], frame['depth_valid'], self.coarse_hw)
+                coarse_labels.append(coarse)
+                coarse_masks.append(keep)
         result=dict(sample_id=sample['sample_id'],area=sample['area'],inputs=dict(images=np.stack(images),
                     K=np.stack(cameras),c2w=np.stack(poses)))
         if self.include_supervision:
-            result['supervision']=dict(source_depth=np.stack(labels),source_depth_valid=np.stack(masks))
+            result['supervision']=dict(source_depth=np.stack(labels),source_depth_valid=np.stack(masks),
+                                       coarse_source_depth=np.stack(coarse_labels),
+                                       coarse_source_depth_valid=np.stack(coarse_masks))
         return result

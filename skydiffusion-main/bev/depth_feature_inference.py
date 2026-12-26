@@ -24,8 +24,9 @@ class RefinedSourceDepth(nn.Module):
     def depth_values(self):
         return self.original.depth_values
 
-    def forward(self, inputs):
-        base = self.original(inputs, return_matching=True)
+    def forward(self, inputs, *, return_fine_features=False, return_coarse=False):
+        base = self.original(inputs, return_matching=True, return_fine_features=return_fine_features,
+                             return_coarse=return_coarse)
         h, w = base['log_probabilities'].shape[-2:]
         if self.extractor is not None and h * w > RESIDUAL_PIXELS:
             # Geometry has already matched the full set of views. The residual head
@@ -49,12 +50,16 @@ class RefinedSourceDepth(nn.Module):
                     rows.append(checkpoint(refine, *args, use_reentrant=False, preserve_rng_state=False))
                 else:
                     rows.append(refine(*args))
-            return {k: torch.cat([row[k] for row in rows], 0).view(batch, views, *rows[0][k].shape[2:])
-                    for k in rows[0]}
-        mono = None
-        if self.extractor is not None:
-            mono = self.extractor(inputs['images'], base['log_probabilities'].shape[-2:])
-        return self.head(base, mono)
+            result = {k: torch.cat([row[k] for row in rows], 0).view(batch, views, *rows[0][k].shape[2:])
+                      for k in rows[0]}
+        else:
+            mono = None if self.extractor is None else self.extractor(inputs['images'], (h, w))
+            result = self.head(base, mono)
+        if return_fine_features:
+            result['fine_features'] = base['fine_features']
+        if return_coarse:
+            result['coarse'] = base['coarse']
+        return result
 
 
 def install_depth_feature_residual(guided, checkpoint, base_path, model_dir=None):

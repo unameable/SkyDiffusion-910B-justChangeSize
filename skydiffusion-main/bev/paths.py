@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 
+from .data_options import DEFAULT_SPLIT
+
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -16,7 +18,7 @@ VAL_MANIFEST = PROJECT / "data_splits/geometry_validation_20_20261020/manifest.j
 DAV2_DIR = project_path(os.environ.get("DAV2_MODEL_DIR") or "models/Depth-Anything-V2-Small-hf")
 
 
-def train_manifest(split):
+def train_manifest(split=DEFAULT_SPLIT):
     """Keep the original split available for old experiments and small installs."""
     if split == "small":
         return SPLITS / "train_manifest.json"

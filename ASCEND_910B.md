@@ -4,7 +4,7 @@
 
 | 服务器状态 | 执行顺序 |
 | --- | --- |
-| **已建立环境并完成测试（当前服务器）** | **1.1 激活原环境 → 1.3 检查设备 → 第 2 节** |
+| **已建立环境** | **1.1 激活原环境 → 1.3 检查设备 → 第 2 节** |
 | 尚未建立环境 | 1.2 创建环境 → 1.3 检查设备 → 第 2 节 |
 
 先在 Linux 服务器的 Bash 终端中进入含有 `train_910b.py` 的外层项目目录。请将示例路径换成实际路径。
@@ -105,7 +105,8 @@ SkyDiffusion-910B/
             │   ├── area1/
             │   │   ├── images/4/013_001.png
             │   │   ├── cams/4/013_001.txt
-            │   │   └── depths/4/013_001.exr
+            │   │   ├── depths/4/013_001.exr
+            │   │   └── masks/4/013_001.png
             │   ├── area4/
             │   ├── area5/
             │   └── area6/
@@ -115,11 +116,11 @@ SkyDiffusion-910B/
                     └── cams/4/027_015.txt
 ```
 
-保留 `train/train`、`test/test` 两级同名目录和相机编号子目录。训练区的每张 PNG 都要有相同相机编号、相同文件名主干的 TXT 标定和 EXR 深度文件。
+保留 `train/train`、`test/test` 两级同名目录和相机编号子目录。联合训练的三张源图和一张目标图都要有相同相机编号、相同文件名主干的 TXT 标定、EXR 深度和 PNG 掩码。掩码放入每个训练区域的 `masks/` 子目录，尺寸须与原图一致。若之前只上传过 `images/`、`cams/`、`depths/`，请从原始数据集补齐 `masks/`。
 
 | 用途 | 区域 | 组数 | 必需目录 |
 | --- | --- | ---: | --- |
-| 联合训练 | Area1、4、5、6 | 4,306 | `images/`、`cams/`、`depths/` |
+| 联合训练 | Area1、4、5、6 | 4,306 | `images/`、`cams/`、`depths/`、`masks/` |
 | 纠偏校准 | Area1、4、5、6 | 16 | `images/`、`cams/`、`depths/` |
 | 验证 | Area2 | 20 | `images/`、`cams/` |
 | 示例预测 | Area2 | 40 | `images/`、`cams/` |
@@ -141,28 +142,31 @@ export WHU_ROOT=/data/WHU_OMVS
 ### 2.3 检查清单和文件
 
 ```bash
-python pack_v64.py --split large --check
+python pack_v64.py --check
 ```
 
-该命令只检查文件。确认输出包含 `4306 train, 16 holdout, 20 validation, 40 prediction groups`。如果提示缺文件，先核对 `WHU_ROOT`、目录层级和相机编号。
+默认检查 `large` 清单的文件是否存在且非空。确认输出包含 `4306 train, 16 holdout, 20 validation, 40 prediction groups`。如果提示缺文件，先核对 `WHU_ROOT`、目录层级和相机编号。
 
 ## 3. 联合训练命令
 
 ### 3.1 训练配置
 
-**粗粒度匹配、细粒度匹配和 BEV Feedback 在同一个模型中联合训练。** 启动时指定 `--branch feedback`，每批数据计算一次联合损失，执行一次反向传播，由同一个 AdamW 优化器更新三部分参数。
+**共享残差编码器、6 层多视角 Transformer、粗细两级几何投影匹配、BEV Feedback 和双尺度体素融合在同一个模型中联合训练。** 使用 `--branch feedback` 从头训练时自动启用，沿用原环境即可。每批数据计算一次联合损失，执行一次反向传播，由同一个 AdamW 优化器更新参数。
 
-粗粒度匹配在 192×96 网格上估计深度分布。细粒度匹配在 384×192 网格上使用该分布作为先验。BEV Feedback 结合粗粒度深度分布和细粒度图像特征，将目标视角的匹配证据送回细粒度网络。最终在 768×384 原图网格上渲染并计算 RGB 损失。
+Transformer 在 96×48 网格上交换三张源图的特征，结果分别加到 192×96 的粗粒度特征和 384×192 的细粒度特征上。两级继续使用相机标定，逐个深度候选投影到邻图做匹配。BEV Feedback 将目标视角的证据送回细粒度网络。最终在 768×384 原图网格上渲染并计算 RGB 损失。
 
 | 设置 | 本次取值 |
 | --- | --- |
 | 初始权重 | 随机初始化，从头训练 |
-| 训练集 | `large`，每轮 4,306 组 |
+| 训练集 | 新训练默认 `large`，每轮 4,306 组。显式指定 `--split small` 可用原来的 48 组 |
+| 几何监督 | 同时监督粗级深度、细级深度和目标高度，损失权重分别为 0.0005、0.001 和 0.0002 |
 | 输入和输出 | `native`，宽 768、高 384 |
 | Batch Size | 4，每轮更新 1,077 次，末批保留 2 组 |
+| 体素融合 | 自身、六邻域和 2×2×2 粗体素三组特征，通道为 96 → 128 → 64 → 32 |
+| 高斯参数预测 | 80 通道输入，经 128 通道共享投影后分别预测几何 7 维、不透明度 1 维和颜色残差 3 维 |
 | 学习率与随机种子 | `1e-4`、`14` |
 | 训练轮数 | 100，可按实验预算修改 |
-| 输出目录 | `runs/whu_joint`，新训练需使用尚不存在的目录 |
+| 输出目录 | `runs/whu_joint_mvt_voxel`，新训练需使用尚不存在的目录 |
 
 ### 3.2 启动训练
 
@@ -172,24 +176,29 @@ python pack_v64.py --split large --check
 python train_910b.py \
   --device npu \
   --branch feedback \
-  --split large \
   --resolution native \
   --batch-size 4 \
   --num-workers 1 \
   --epochs 100 \
-  --out runs/whu_joint
+  --out runs/whu_joint_mvt_voxel
 ```
 
-如需先做冒烟测试，在同一条命令中加上 `--smoke`，并将输出目录换成 `runs/whu_joint_smoke`。这样会用相同的联合训练配置更新两次，并检查验证、纠偏和校准流程。冒烟测试目录仅用于检查。Batch Size 4 在 910B3 上的实际峰值显存还需实测。
+如需先做冒烟测试，在同一条命令中加上 `--smoke`，并将输出目录换成 `runs/whu_joint_mvt_voxel_smoke`。这样会用相同的联合训练配置更新两次，并检查验证、纠偏和校准流程。冒烟测试目录仅用于检查。Batch Size 4 在 910B3 上的实际峰值显存还需实测。
 
 ### 3.3 确认训练状态
 
 - 启动日志应显示 `WHU large: 4306 groups`、`RGB=768x384` 和 `batch=4`。正式训练每轮显示 `1077 updates/epoch`。
-- `Active parameters` 中的 `mvs` 包含粗粒度和细粒度参数，共 11,842 个。`feedback` 包含 864 个反馈参数。每轮首批的 `Gradient norms` 会同时列出这两个参数组。
-- `runs/whu_joint/metrics.jsonl` 记录训练样本数、更新次数、验证 PSNR 和设备峰值内存。容器共享内存不足时，可将 `--num-workers` 改成 `0`，批量仍保持 4。
+- 新训练会显示 `Depth supervision: masks=True, coarse=0.5, fine=1`。这里显示粗级与细级的相对权重。掩码灰度至少为 128 且深度有限、为正的像素参与几何监督。RGB 监督覆盖全图。
+- 新训练应显示 `Shared ResNet + 6-layer Multi-view Transformer + coarse/fine geometric matching + BEV Feedback` 和 `Dual-scale voxel refinement: 96 -> 128 -> 64 -> 32`。
+- 新训练会显示 `Depth candidates: coarse=128, fine=64 (32 global + 32 local), posterior=128`。细级每个像素实际投影 64 档，代价插值回 128 档后与粗级先验和 BEV Feedback 融合。旧检查点续训继续使用原来的深度配置。
+- 新训练会显示 `Split Gaussian head`。前端共 2,795,769 个可训练参数，其中 `mvs` 有 2,700,482 个，`feedback` 有 864 个，`gaussian` 有 60,100 个。每轮首批的 `Gradient norms` 会列出这些参数组。
+- NPU 路径在设备上执行相机求解、五维三线性采样、体素融合、高斯参数预测和渲染。读图与训练后的纠偏数据处理仍使用 CPU。新版算法已通过本地 CPU 数值对照，尚未在 910B3 上实测。
+- `runs/whu_joint_mvt_voxel/metrics.jsonl` 记录训练样本数、更新次数、验证 PSNR 和设备峰值内存。`train_geometry` 按批次实际样本数加权汇总两级深度损失、深度与高度的平均绝对误差及有效比例。容器共享内存不足时，可将 `--num-workers` 改成 `0`，批量仍保持 4。
 
 ### 3.4 保存结果与中断恢复
 
-`front.pt` 保存验证 PSNR 最优的联合模型，`last.pt` 保存最近完整轮次的模型和优化器状态。训练入口会自动完成纠偏头拟合和校准，结果写入同一目录的 `heads/`。训练结束后，运行终端打印的预测命令即可生成 `runs/whu_joint/prediction/guard.png`。
+续训读取原目录 `config.json` 中的清单和监督配置。没有掩码和粗级损失设置的旧训练仍使用原来的 EXR 监督与细级深度损失。使用新监督方式时，请从新目录开始训练。
 
-若正式训练中断，目录中已有 `last.pt` 且尚无 `heads/` 目录，将启动命令中的 `--out runs/whu_joint` 替换为 `--resume runs/whu_joint`。保留原有的种子、清单、分辨率和批量。`--epochs` 表示目标总轮数。
+`front.pt` 保存验证 PSNR 最优的联合模型，`last.pt` 保存最近完整轮次的模型和优化器状态。训练入口会自动完成纠偏头拟合和校准，结果写入同一目录的 `heads/`。训练结束后，运行终端打印的预测命令即可生成 `runs/whu_joint_mvt_voxel/prediction/guard.png`。
+
+若正式训练中断，目录中已有 `last.pt` 且尚无 `heads/` 目录，将启动命令中的 `--out runs/whu_joint_mvt_voxel` 替换为 `--resume runs/whu_joint_mvt_voxel`。保留原有的种子、清单、分辨率和批量。`--epochs` 表示目标总轮数。续训会恢复检查点中的深度候选和预测头配置。首次训练 128 / 64 档模型请按第 3.2 节使用新目录。

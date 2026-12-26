@@ -18,8 +18,8 @@ class NativeMatchingTests(unittest.TestCase):
         torch.manual_seed(17)
         torch.set_num_threads(1)
 
-    def compare(self, feedback):
-        model = MultiScaleSourceDepthNet(6., 9., 4, channels=4)
+    def compare(self, feedback, bins=4, **options):
+        model = MultiScaleSourceDepthNet(6., 9., bins, channels=4, **options)
         if feedback:
             model.enable_bev_feedback(small_model().config)
             with torch.no_grad():
@@ -29,7 +29,7 @@ class NativeMatchingTests(unittest.TestCase):
         x["c2w"][0, 2, 1, 3] += 2.75
         x = {k: torch.cat((value, value), 0) for k, value in x.items()}
         x["images"] = torch.rand_like(x["images"]).requires_grad_()
-        goal = torch.randn(2, 3, 4, 18, 10)
+        goal = torch.randn(2, 3, bins, 18, 10)
 
         def gradients():
             result = model(x, return_matching=True)
@@ -53,6 +53,9 @@ class NativeMatchingTests(unittest.TestCase):
 
     def test_feedback(self):
         self.compare(True)
+
+    def test_hybrid_feedback(self):
+        self.compare(True, bins=16, fine_depth_bins=8, local_depth_bins=4)
 
 
 if __name__ == "__main__":

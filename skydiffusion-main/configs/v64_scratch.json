@@ -10,9 +10,15 @@
     "channels": 12, "match_stride": 2, "temperature": 0.0025
   },
   "depth": {
-    "depth_min": 180.0, "depth_max": 360.0, "depth_bins": 48,
-    "channels": 8, "feature_stride": 2, "cost_temperature": 0.1
+    "depth_min": 180.0, "depth_max": 360.0, "depth_bins": 128,
+    "fine_depth_bins": 64, "local_depth_bins": 32,
+    "channels": 8, "feature_stride": 2, "cost_temperature": 0.1,
+    "feedback_features": {"layers": 6, "heads": 4, "window_size": 8}
   },
-  "gaussian": {"voxel_size": 1.0, "hidden_channels": 32, "radius": 3},
+  "gaussian": {
+    "voxel_size": 1.0, "hidden_channels": 32, "radius": 3,
+    "refinement_channels": [128, 64],
+    "prediction_head": "split"
+  },
   "tile_size": 8
 }

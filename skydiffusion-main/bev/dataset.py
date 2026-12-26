@@ -55,7 +55,8 @@ def read_records(area_root):
     return records
 
 
-def load_frame(area_root, record, load_depth=True, image_hw=None):
+def load_frame(area_root, record, load_depth=True, image_hw=None, *, use_depth_mask=False):
+    """Read an optional WHU supervision mask only when loading depth labels."""
     relative = safe_relative(record["name"])
     base = Path(area_root)
     with Image.open(base / "images" / relative) as im:
@@ -72,6 +73,15 @@ def load_frame(area_root, record, load_depth=True, image_hw=None):
         if depth is None or depth.shape != old_hw:
             raise ValueError("Unreadable/mismatched depth: " + str(path))
         depth = depth.astype(np.float32)
+        if use_depth_mask:
+            mask_path = base / "masks" / relative.with_suffix(".png")
+            with Image.open(mask_path) as mask_file:
+                if mask_file.size != old_hw[::-1]:
+                    raise ValueError(f"Depth mask dimensions do not match RGB and depth: {mask_path}")
+                keep = np.asarray(mask_file.convert("L")) >= 128
+            # Mask native labels first. All later nearest-centre samples then
+            # use the exact same pixel for depth and validity, including legacy RGB.
+            depth[~keep] = 0.
     if image_hw is not None and tuple(image_hw) != old_hw:
         from .geometry import resize_intrinsics
         h, w = map(int, image_hw)

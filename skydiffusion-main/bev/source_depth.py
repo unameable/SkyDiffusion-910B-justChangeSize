@@ -31,26 +31,51 @@ def depth_consistency(probabilities, depths, grid, z, valid):
 
 
 def world_candidates(K, pose, depths, h, w, *, rows=None):
-    """Unproject a reference camera's D,H,W lattice of camera-Z hypotheses."""
+    """Unproject shared [D] or per-pixel [B,D,H,W] camera-Z hypotheses.
+
+    A striped call accepts either the entire depth grid or just its row band.
+    In both cases pixel rays use the full camera's coordinate system.
+    """
     rays = pixel_rays(K, h, w)
     if rows is not None:
         rays = rays[:, :, rows.start * w:rows.stop * w]
-    xyz = rays[:, :, None] * depths[None, None, :, None]
+    if depths.ndim == 1:
+        z = depths[None, None, :, None]
+    elif depths.ndim == 4:
+        if rows is not None and depths.shape[2] == h:
+            depths = depths[:, :, rows, :]
+        band_h = h if rows is None else rows.stop - rows.start
+        if depths.shape[0] != K.shape[0] or depths.shape[2:] != (band_h, w):
+            raise ValueError('Depth grid must match the reference batch, rows and width')
+        z = depths.flatten(2)[:, None]
+    else:
+        raise ValueError('Expected shared [D] or per-pixel [B,D,H,W] camera depths')
+    xyz = rays[:, :, None] * z
     return pose[:, :3, :3] @ xyz.flatten(2) + pose[:, :3, 3, None]
 
 
 def reference_cost(features, K, c2w, depths, reference, *, visibility_gate=None,
-                   visibility_volume=None, consistency_volume=None, rows=None):
+                   visibility_volume=None, consistency_volume=None, rows=None,
+                   volume_depths=None):
     """B,V,C,H,W features -> B,C,D,H,W squared differences and B,1,D,H,W counts.
 
     K belongs to the feature grid. Each non-reference view votes once; invalid
     samples never enter the cost. A supplied gate reweights feature residuals
     using the neighbour's coarse depth CDF; counts stay geometric. With
     consistency_volume also return the B,D,H,W neighbour log evidence.
+    For per-pixel queries, volume_depths gives the fixed, uniformly spaced
+    camera-Z axis used by both types of neighbour volume.
     """
     b, v, c, source_h, w = features.shape
-    d = depths.numel()
+    if consistency_volume is not None or visibility_volume is not None:
+        if volume_depths is None:
+            volume_depths = depths
+        if volume_depths.ndim != 1 or volume_depths.numel() < 2:
+            raise ValueError('Neighbour volumes require a 1D volume_depths axis with at least two bins')
+        if consistency_volume is not None and consistency_volume.shape[2] != volume_depths.numel():
+            raise ValueError('Consistency volume bins must match volume_depths')
     world = world_candidates(K[:, reference], c2w[:, reference], depths, source_h, w, rows=rows)
+    d = depths.numel() if depths.ndim == 1 else depths.shape[1]
     h = source_h if rows is None else rows.stop - rows.start
     total = features.new_zeros(b, c, d, h, w)
     count = features.new_zeros(b, 1, d, h, w)
@@ -86,13 +111,13 @@ def reference_cost(features, K, c2w, depths, reference, *, visibility_gate=None,
         if consistency_volume is not None:
             # Reuse this warp. The point's depth in the neighbour generally
             # differs from the reference plane's Z, even at the same pixel.
-            cue, _ = depth_consistency(consistency_volume[:, source], depths,
+            cue, _ = depth_consistency(consistency_volume[:, source], volume_depths,
                                        grid.reshape(b, d, h, w, 2), z.reshape(b, d, h, w), mask[:, 0])
             agreement = agreement + cue
         weight = mask
         if visibility_gate is not None:
             evidence, known = sample_visibility_features(
-                cdf[:, source], certainty[:, source], depths, grid.reshape(b, d, h, w, 2),
+                cdf[:, source], certainty[:, source], volume_depths, grid.reshape(b, d, h, w, 2),
                 z.reshape(b, d, h, w))
             weight = visibility_gate(evidence, known).unsqueeze(1) * mask
             weight_sum = weight_sum + weight
@@ -114,7 +139,7 @@ def reference_cost(features, K, c2w, depths, reference, *, visibility_gate=None,
 MATCH_PIXELS = 48 * 96
 
 
-def match_rows(features, reference, score, halo):
+def match_rows(features, reference, score, halo, depth_bins=48):
     """Evaluate 3D convolutions with overlap, keeping every depth bin per ray.
 
     The halo is the vertical receptive radius of the regularizer. During
@@ -122,9 +147,12 @@ def match_rows(features, reference, score, halo):
     across the full image. Positional arguments bind each stripe on replay.
     """
     h, w = features.shape[-2:]
-    if h * w <= MATCH_PIXELS:
+    # Budget for the regularizer's full depth axis, including interpolated
+    # fine costs. Keep at least one output row even on very wide inputs.
+    pixels = MATCH_PIXELS * 48 // max(48, depth_bins)
+    if h * w <= pixels:
         return score(features, reference, None)
-    step = max(1, MATCH_PIXELS // w - 2 * halo)
+    step = max(1, pixels // w - 2 * halo)
     parts = []
     for start in range(0, h, step):
         stop = min(start + step, h)
@@ -159,7 +187,7 @@ class SourceDepthNet(nn.Module):
                                          nn.SiLU(), nn.Conv3d(channels, channels, 3, padding=1),
                                          nn.SiLU(), nn.Conv3d(channels, 1, 1))
 
-    def forward(self, inputs):
+    def forward(self, inputs, *, feature_delta=None):
         images, K, poses = inputs['images'], inputs['K'], inputs['c2w']
         if images.ndim != 5 or images.shape[2] != 3 or images.shape[1] < 2:
             raise ValueError('Expected B,V,3,H,W with at least two views')
@@ -174,6 +202,10 @@ class SourceDepthNet(nn.Module):
         h, w = ih//stride, iw//stride
         small = F.interpolate(images.flatten(0,1), (h,w), mode='bilinear', align_corners=False)
         features = self.encoder(small).reshape(b,v,-1,h,w)
+        if feature_delta is not None:
+            if feature_delta.shape != features.shape:
+                raise ValueError('Coarse context must match the projected feature grid')
+            features = features + feature_delta
         K = scaled_intrinsics(K, (ih,iw), (h,w))
         d = self.depth_values.numel()
         coordinate = torch.linspace(-1,1,d,device=images.device,dtype=images.dtype)
@@ -190,7 +222,7 @@ class SourceDepthNet(nn.Module):
 
         logits, supports = [], []
         for ref in range(v):
-            score, count = match_rows(features, ref, score_rows, halo=2)
+            score, count = match_rows(features, ref, score_rows, halo=2, depth_bins=d)
             logits.append(score)
             supports.append(count)
         log_probs = torch.stack(logits,1).log_softmax(2)

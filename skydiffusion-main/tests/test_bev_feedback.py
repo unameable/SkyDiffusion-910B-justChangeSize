@@ -102,6 +102,26 @@ class FeedbackTests(unittest.TestCase):
                 depth.feedback_enabled = False
                 torch.testing.assert_close(plain, g.source_probabilities(x), rtol=0, atol=0)
 
+    def test_chunked_proposals_preserve_full_ray_support_and_peaks(self):
+        from bev import bev_proposals
+
+        x = {k: torch.cat((t, t)) for k, t in plane_inputs().items()}
+        depths = torch.arange(5., 10.)
+        prob = torch.rand(2, 3, 5, 4, 6).softmax(2)
+        # Every two-plane chunk is flat in batch 0. Its full PDF has two
+        # distinct high regions, including the final one-plane chunk.
+        prob[0] = torch.tensor([.30, .30, .02, .02, .36])[:, None, None]
+        args = x, prob, depths, (4, 6), 0., 6.
+        expected = bev_proposals.propose_heights(*args)
+        self.assertTrue(expected[1][0, 1].any())
+        with patch.object(bev_proposals, 'PROJECTION_POINTS', 2 * 2 * 4 * 6), \
+                patch.object(bev_proposals, 'world_candidates',
+                             wraps=bev_proposals.world_candidates) as project:
+            actual = bev_proposals.propose_heights(*args)
+        self.assertEqual([call.args[2].numel() for call in project.call_args_list], [2, 2, 1] * 3)
+        for value, target in zip(actual, expected):
+            torch.testing.assert_close(value, target)
+
 
 if __name__ == '__main__':
     unittest.main()

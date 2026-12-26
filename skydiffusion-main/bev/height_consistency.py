@@ -1,6 +1,5 @@
 """Build a Gaussian anchor surface from source posteriors or a legacy height sweep."""
 import math
-from functools import partial
 
 import torch
 from torch.nn import functional as F
@@ -10,7 +9,6 @@ from .cost_surface import CostSurface, ProjectedSurface
 from .depth_feature_inference import RefinedSourceDepth
 from .depth_fusion import SourceDepthFusion
 from .multiview import PROJECTION_POINTS, candidate_statistics, multiview_render, project_heights
-from .runtime import cpu_gaussian
 from .source_depth import depth_consistency
 from .source_depth_multiscale import MultiScaleSourceDepthNet
 
@@ -59,11 +57,22 @@ class DepthGuidedHeight(SourceDepthFusion):
         self.depth.consistency_strength = float(strength)
         return self
 
-    def source_result(self, inputs):
+    def source_result(self, inputs, *, return_coarse=False):
         keys = ('images', 'K', 'c2w')
         if getattr(self.depth, 'feedback_enabled', False):
             keys += ('target_K', 'target_c2w', 'target_hw')
-        return self.depth({k: inputs[k] for k in keys})
+        source_inputs = {k: inputs[k] for k in keys}
+        options = {}
+        if getattr(self.voxel_gaussian, 'prediction_head', None) == 'split':
+            options['return_fine_features'] = True
+        if return_coarse:
+            options['return_coarse'] = True
+        return self.depth(source_inputs, **options)
+
+    def source_for_render(self, inputs):
+        """Get the posterior and optional fine descriptors from one matching pass."""
+        source = self.source_result(inputs)
+        return source['log_probabilities'].exp(), source.get('fine_features')
 
     def source_probabilities(self, inputs):
         return self.source_result(inputs)['log_probabilities'].exp()
@@ -106,7 +115,8 @@ class DepthGuidedHeight(SourceDepthFusion):
             surface['support_count'] = surface['support_count'] * surface['in_bounds']
         return surface
 
-    def corrected(self, inputs, prepared, strength, *, source_prob=None, return_unordered=False):
+    def corrected(self, inputs, prepared, strength, *, source_prob=None, fine_features=None,
+                  return_unordered=False):
         if isinstance(prepared, ProjectedSurface):
             surface = self.render(inputs, prepared.height, prepared.supported)
         else:
@@ -116,12 +126,11 @@ class DepthGuidedHeight(SourceDepthFusion):
             surface = self.render(inputs, torch.where(supported, low, original))
         if self.voxel_gaussian is not None:
             if source_prob is None:
-                source_prob = self.source_probabilities(inputs)
-            render = self.voxel_gaussian
-            if source_prob.device.type == 'npu':
-                render = partial(cpu_gaussian, render)
-            splat = render(inputs, surface['height'], source_prob, self.depth.depth_values,
-                           surface['rgb'], support=surface['in_bounds'], return_unordered=return_unordered)
+                source_prob, fine_features = self.source_for_render(inputs)
+            splat = self.voxel_gaussian(
+                inputs, surface['height'], source_prob, self.depth.depth_values,
+                surface['rgb'], support=surface['in_bounds'], return_unordered=return_unordered,
+                fine_features=fine_features)
             surface.update(guided_base=surface['rgb'], rgb=splat['rgb'], gaussian_alpha=splat['alpha'],
                            voxel_count=splat['voxel_count'])
             if return_unordered:
@@ -129,5 +138,6 @@ class DepthGuidedHeight(SourceDepthFusion):
         return surface
 
     def forward(self, inputs):
-        source_prob = self.source_probabilities(inputs)
-        return self.corrected(inputs, self.prepare(inputs, source_prob), self.strength, source_prob=source_prob)
+        source_prob, fine_features = self.source_for_render(inputs)
+        return self.corrected(inputs, self.prepare(inputs, source_prob), self.strength,
+                              source_prob=source_prob, fine_features=fine_features)

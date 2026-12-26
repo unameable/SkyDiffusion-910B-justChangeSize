@@ -11,16 +11,18 @@ SIGNAL_NAMES = ('in_bounds_view_fraction', 'depth_agreement_at_height', 'height_
 
 def extract_signals(inputs, guided_model, *, return_surface=False):
     """Return guided RGB and three B,C,H,W reliability signals, using no labels."""
-    return signals_from_probabilities(inputs, guided_model, guided_model.source_probabilities(inputs),
+    source_prob, fine_features = guided_model.source_for_render(inputs)
+    return signals_from_probabilities(inputs, guided_model, source_prob, fine_features=fine_features,
                                       return_surface=return_surface)
 
 
-def signals_from_probabilities(inputs, guided_model, source_prob, *, return_surface=False, prepared=None):
+def signals_from_probabilities(inputs, guided_model, source_prob, *, fine_features=None,
+                               return_surface=False, prepared=None):
     """Use the same source depth field for both height selection and gate features."""
     if prepared is None:
         prepared = guided_model.prepare(inputs, source_prob)
     rendered = guided_model.corrected(inputs, prepared, guided_model.strength, source_prob=source_prob,
-                                      return_unordered=return_surface)
+                                      fine_features=fine_features, return_unordered=return_surface)
     coverage = rendered['support_count'][:, None].to(source_prob.dtype) / inputs['images'].shape[1]
     # Query the selected, interpolated surface; its depth can lie between candidates.
     agreement, _ = candidate_depth_evidence(inputs, rendered['height'][:, None],

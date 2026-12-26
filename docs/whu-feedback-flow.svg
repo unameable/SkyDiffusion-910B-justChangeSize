@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="1744" viewBox="0 0 1320 1744" role="img" aria-labelledby="title desc"><title id="title">SkyDiffusion V6.4 三视角下视图合成流程</title><desc id="desc">三张斜视图和相机标定经由体素高斯及 Curve 分支产生两路下视图，经两级门控融合。预测时，七位置纠偏后再渲染与融合。</desc><rect width="100%" height="100%" fill="white"/>
+<rect x="52" y="38" width="44" height="5" rx="2" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<text x="110" y="45.78" fill="#215BB6" font-family="Arial, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="17" font-weight="700" text-anchor="start" xml:space="preserve">SKYDIFFUSION     /     WHU-OMVS     /     V6.4 + BEV FEEDBACK</text>
+<text x="50" y="102.4" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="40" font-weight="700" text-anchor="start" xml:space="preserve">从三张斜视图到一张下视图</text>
+<text x="1268" y="56.56" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="21" font-weight="700" text-anchor="end" xml:space="preserve">2,795,769 个前端可训练参数</text>
+<text x="1268" y="92.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="end" xml:space="preserve">原始分辨率  768 × 384   ·   批量  4</text>
+<rect x="52" y="137" width="1216" height="80" rx="14" fill="#102D4B" stroke="none" stroke-width="1.6"/>
+<rect x="79" y="155" width="45" height="30" rx="3" fill="#153F80" stroke="#D6E9FF" stroke-width="1.6"/>
+<rect x="88" y="161" width="45" height="30" rx="3" fill="#215BB6" stroke="#D6E9FF" stroke-width="1.6"/>
+<rect x="97" y="167" width="45" height="30" rx="3" fill="#C9E2FF" stroke="#D6E9FF" stroke-width="1.6"/>
+<rect x="105" y="178" width="7" height="7" rx="4" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<rect x="104" y="188" width="28" height="3" rx="1" fill="#153F80" stroke="none" stroke-width="1.6"/>
+<text x="173" y="185.64" fill="#FFFFFF" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="start" xml:space="preserve">三张斜视 RGB 图像   A / B / C</text>
+<rect x="584" y="154" width="1.5" height="46" rx="0" fill="#52748E" stroke="none" stroke-width="1.6"/>
+<text x="622" y="185.28" fill="#FFFFFF" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="start" xml:space="preserve">相机标定    源视角与目标视角的内参、位姿</text>
+<rect x="52" y="251" width="826" height="1000" rx="20" fill="#F0F6FF" stroke="none" stroke-width="1.6"/>
+<rect x="906" y="251" width="362" height="1000" rx="20" fill="#EEFAF6" stroke="none" stroke-width="1.6"/>
+<text x="76" y="285.28" fill="#153F80" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="start" xml:space="preserve">多视角深度与高斯渲染</text>
+<text x="854" y="284.48" fill="#215BB6" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="end" xml:space="preserve">三视角联合匹配</text>
+<text x="930" y="285.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="start" xml:space="preserve">Curve 曲面渲染</text>
+<path d="M 465 217 L 465 242" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="465,250 459,239 471,239"/>
+<path d="M 1087 217 L 1087 242" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="1087,250 1081,239 1093,239"/>
+<rect x="76" y="303" width="778" height="100" rx="14" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<rect x="103" y="327" width="19" height="52" rx="3" fill="#DFECFF" stroke="#215BB6" stroke-width="1.8"/>
+<rect x="129" y="332" width="19" height="42" rx="3" fill="#8BB7FE" stroke="#215BB6" stroke-width="1.8"/>
+<rect x="155" y="337" width="19" height="32" rx="3" fill="#215BB6" stroke="#215BB6" stroke-width="1.8"/>
+<text x="203" y="345.64" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="start" xml:space="preserve">共享残差编码器 + 6 层多视角 Transformer</text>
+<text x="203" y="379.2" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="400" text-anchor="start" xml:space="preserve">三级特征为 64 / 96 / 128 通道，注意力网格为 96 × 48</text>
+<rect x="76" y="444" width="371" height="95" rx="14" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<text x="261.5" y="483.78" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">粗粒度几何投影匹配</text>
+<text x="261.5" y="517.7" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="400" text-anchor="middle" xml:space="preserve">192 × 96  ·  128 档全局深度</text>
+<rect x="483" y="444" width="371" height="95" rx="14" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<text x="668.5" y="483.78" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">细粒度纹理特征</text>
+<text x="668.5" y="517.34" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">384 × 192  ·  局部与跨视角特征</text>
+<path d="M 261 403 L 261 435" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="261,443 255,432 267,432"/>
+<path d="M 669 403 L 669 435" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="669,443 663,432 675,432"/>
+<rect x="255" y="582" width="420" height="98" rx="14" fill="#FFF3DB" stroke="#E6AD5B" stroke-width="1.6"/>
+<text x="465" y="623.64" fill="#A45109" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="middle" xml:space="preserve">BEV Feedback</text>
+<text x="465" y="656.12" fill="#774518" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="17" font-weight="400" text-anchor="middle" xml:space="preserve">用目标高度候选回查源视角，生成 4 通道反馈</text>
+<path d="M 350 539 L 350 573" stroke="#A45109" stroke-width="2.5"/><polygon fill="#A45109" points="350,581 344,570 356,570"/>
+<path d="M 580 539 L 580 573" stroke="#A45109" stroke-width="2.5"/><polygon fill="#A45109" points="580,581 574,570 586,570"/>
+<rect x="76" y="723" width="778" height="96" rx="14" fill="#E0EDFF" stroke="#8EB6EF" stroke-width="1.6"/>
+<text x="465" y="763.64" fill="#153F80" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="middle" xml:space="preserve">细粒度几何投影匹配 + 3D 卷积细化</text>
+<text x="465" y="797.2" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="400" text-anchor="middle" xml:space="preserve">384 × 192  ·  32 档全局 + 32 档局部  ·  输出 128 档深度概率</text>
+<path d="M 165 539 L 165 714" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="165,722 159,711 171,711"/>
+<path d="M 765 539 L 765 714" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="765,722 759,711 771,711"/>
+<path d="M 465 680 L 465 714" stroke="#A45109" stroke-width="2.5"/><polygon fill="#A45109" points="465,722 459,711 471,711"/>
+<rect x="83" y="607" width="164" height="47" rx="0" fill="#F0F6FF" stroke="none" stroke-width="1.6"/>
+<text x="165" y="636.84" fill="#215BB6" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="700" text-anchor="middle" xml:space="preserve">粗深度先验</text>
+<rect x="683" y="607" width="164" height="47" rx="0" fill="#F0F6FF" stroke="none" stroke-width="1.6"/>
+<text x="765" y="636.84" fill="#215BB6" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="700" text-anchor="middle" xml:space="preserve">纹理特征</text>
+<rect x="76" y="858" width="778" height="89" rx="14" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<polygon points="107,914.5 141,900 175,914.5 141,929" fill="#FFF" stroke="#215BB6" stroke-width="2"/>
+<polygon points="107,905.5 141,891 175,905.5 141,920" fill="#FFF" stroke="#215BB6" stroke-width="2"/>
+<polygon points="107,896.5 141,882 175,896.5 141,911" fill="#DFECFF" stroke="#215BB6" stroke-width="2"/>
+<rect x="125" y="894" width="7" height="7" rx="4" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<rect x="137" y="889" width="7" height="7" rx="4" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<rect x="149" y="894" width="7" height="7" rx="4" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<text x="203" y="895.14" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="start" xml:space="preserve">目标高度估计与多视角取色</text>
+<text x="203" y="928.7" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="400" text-anchor="start" xml:space="preserve">投影深度概率，恢复 768 × 384 高度图，从三张原图采样</text>
+<path d="M 465 819 L 465 849" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="465,857 459,846 471,846"/>
+<rect x="76" y="986" width="778" height="89" rx="14" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<rect x="113" y="1003" width="16" height="16" rx="3" fill="#DFECFF" stroke="none" stroke-width="1.6"/>
+<rect x="132" y="1003" width="16" height="16" rx="3" fill="#8AB4F3" stroke="none" stroke-width="1.6"/>
+<rect x="151" y="1003" width="16" height="16" rx="3" fill="#DFECFF" stroke="none" stroke-width="1.6"/>
+<rect x="113" y="1022" width="16" height="16" rx="3" fill="#8AB4F3" stroke="none" stroke-width="1.6"/>
+<rect x="132" y="1022" width="16" height="16" rx="3" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<rect x="151" y="1022" width="16" height="16" rx="3" fill="#8AB4F3" stroke="none" stroke-width="1.6"/>
+<rect x="113" y="1041" width="16" height="16" rx="3" fill="#DFECFF" stroke="none" stroke-width="1.6"/>
+<rect x="132" y="1041" width="16" height="16" rx="3" fill="#8AB4F3" stroke="none" stroke-width="1.6"/>
+<rect x="151" y="1041" width="16" height="16" rx="3" fill="#DFECFF" stroke="none" stroke-width="1.6"/>
+<text x="203" y="1023.14" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="start" xml:space="preserve">双尺度体素融合</text>
+<text x="203" y="1056.34" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="start" xml:space="preserve">自身、六邻域与 2×2×2 父体素  ·  残差网络 96 → 128 → 64 → 32</text>
+<path d="M 465 947 L 465 977" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="465,985 459,974 471,974"/>
+<rect x="76" y="1114" width="778" height="113" rx="14" fill="#DFECFF" stroke="#8EB6EF" stroke-width="1.6"/>
+<ellipse cx="129" cy="1160" rx="19.5" ry="7" fill="#A2C2F7" stroke="#215BB6" stroke-width="1.8" transform="rotate(-38 129 1160)"/>
+<ellipse cx="153" cy="1159" rx="14" ry="6.5" fill="#A2C2F7" stroke="#215BB6" stroke-width="1.8" transform="rotate(53 153 1159)"/>
+<ellipse cx="127" cy="1182" rx="12" ry="6.5" fill="#A2C2F7" stroke="#215BB6" stroke-width="1.8" transform="rotate(35 127 1182)"/>
+<ellipse cx="153" cy="1180" rx="20" ry="8.5" fill="#215BB6" stroke="#215BB6" stroke-width="1.8" transform="rotate(-24 153 1180)"/>
+<text x="203" y="1163.14" fill="#153F80" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="start" xml:space="preserve">三分支高斯参数预测与渲染</text>
+<text x="203" y="1196.7" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="400" text-anchor="start" xml:space="preserve">80 → 128 通道  ·  几何 7 维、不透明度 1 维、颜色残差 3 维</text>
+<rect x="782" y="1148.5" width="43" height="43" rx="21.5" fill="#215BB6" stroke="none" stroke-width="1.6"/>
+<text x="803.5" y="1176.8" fill="#FFFFFF" font-family="Arial, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="700" text-anchor="middle" xml:space="preserve">G</text>
+<path d="M 465 1075 L 465 1105" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="465,1113 459,1102 471,1102"/>
+<rect x="930" y="303" width="314" height="118" rx="14" fill="#FFFFFF" stroke="#9BD4C7" stroke-width="1.6"/>
+<text x="1087" y="338.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">单视图编码 × 3</text>
+<text x="1087" y="372.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">三张图共享 CNN 权重</text>
+<text x="1087" y="399.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">分别预测特征与深度分布</text>
+<rect x="930" y="504" width="314" height="118" rx="14" fill="#FFFFFF" stroke="#9BD4C7" stroke-width="1.6"/>
+<text x="1087" y="539.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">构建三维特征体</text>
+<text x="1087" y="573.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">按深度概率累积特征</text>
+<text x="1087" y="600.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">体素网格 96 × 96 × 24</text>
+<rect x="930" y="705" width="314" height="118" rx="14" fill="#FFFFFF" stroke="#9BD4C7" stroke-width="1.6"/>
+<text x="1087" y="740.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">目标视角解码</text>
+<text x="1087" y="774.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">沿目标射线做三线性采样</text>
+<text x="1087" y="801.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">按高度加权，解码 RGB</text>
+<rect x="930" y="906" width="314" height="118" rx="14" fill="#FFFFFF" stroke="#9BD4C7" stroke-width="1.6"/>
+<text x="1087" y="941.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">径向曲面重投影</text>
+<text x="1087" y="975.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">将源图投影至径向曲面</text>
+<text x="1087" y="1002.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">有效区与解码图等权混合</text>
+<rect x="930" y="1114" width="314" height="113" rx="14" fill="#DAF2EB" stroke="#77C4B4" stroke-width="1.6"/>
+<text x="1055" y="1161.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">按支持度融合</text>
+<text x="1055" y="1195.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">合成三张单视图预测</text>
+<rect x="1187" y="1148.5" width="43" height="43" rx="21.5" fill="#087469" stroke="none" stroke-width="1.6"/>
+<text x="1208.5" y="1176.8" fill="#FFFFFF" font-family="Arial, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="700" text-anchor="middle" xml:space="preserve">C</text>
+<path d="M 1087 421 L 1087 495" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="1087,503 1081,492 1093,492"/>
+<path d="M 1087 622 L 1087 696" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="1087,704 1081,693 1093,693"/>
+<path d="M 1087 823 L 1087 897" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="1087,905 1081,894 1093,894"/>
+<path d="M 1087 1024 L 1087 1105" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="1087,1113 1081,1102 1093,1102"/>
+<rect x="52" y="1295" width="1216" height="111" rx="14" fill="#F0F4FA" stroke="#BDCDE1" stroke-width="1.6"/>
+<path d="M 465 1227 L 465 1272" stroke="#215BB6" stroke-width="2.6" stroke-linecap="round"/>
+<path d="M 1087 1227 L 1087 1272" stroke="#087469" stroke-width="2.6" stroke-linecap="round"/>
+<path d="M 1087 1272 L 465 1272" stroke="#087469" stroke-width="2.6" stroke-linecap="round"/>
+<path d="M 465 1272 L 232 1272" stroke="#415D7D" stroke-width="2.6" stroke-linecap="round"/>
+<path d="M 232 1272 L 232 1286" stroke="#415D7D" stroke-width="2.6"/><polygon fill="#415D7D" points="232,1294 226,1283 238,1283"/>
+<rect x="460" y="1267" width="10" height="10" rx="5" fill="#102D4B" stroke="none" stroke-width="1.6"/>
+<text x="231.5" y="1341.64" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="middle" xml:space="preserve">局部门控</text>
+<text x="231.5" y="1377.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">按几何可靠性融合 C 与 G</text>
+<text x="649" y="1341.64" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="middle" xml:space="preserve">输出门控</text>
+<text x="649" y="1377.84" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="19" font-weight="400" text-anchor="middle" xml:space="preserve">结合色差与梯度，再融合局部结果和 G</text>
+<text x="1092.5" y="1341.64" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="24" font-weight="700" text-anchor="middle" xml:space="preserve">前端下视图</text>
+<text x="1092.5" y="1378.2" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="400" text-anchor="middle" xml:space="preserve">RGB  ·  768 × 384</text>
+<path d="M 397 1350 L 426 1350" stroke="#5B7491" stroke-width="2.5"/><polygon fill="#5B7491" points="434,1350 423,1344 423,1356"/>
+<path d="M 864 1350 L 893 1350" stroke="#5B7491" stroke-width="2.5"/><polygon fill="#5B7491" points="901,1350 890,1344 890,1356"/>
+<text x="52" y="1459" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="25" font-weight="700" text-anchor="start" xml:space="preserve">训练与预测</text>
+<text x="1268" y="1456.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="end" xml:space="preserve">纠偏头在前端训练完成后单独拟合，预测时只需源图与相机标定</text>
+<rect x="52" y="1486" width="110" height="98" rx="13" fill="#DFECFF" stroke="none" stroke-width="1.6"/>
+<text x="107" y="1543.28" fill="#215BB6" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">训练</text>
+<rect x="183" y="1486" width="335" height="98" rx="12" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<text x="350.5" y="1526.92" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="22" font-weight="700" text-anchor="middle" xml:space="preserve">联合监督与反向传播</text>
+<text x="350.5" y="1560.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">RGB、源图深度与目标高度</text>
+<rect x="562" y="1486" width="340" height="98" rx="12" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<text x="732" y="1526.92" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="22" font-weight="700" text-anchor="middle" xml:space="preserve">验证与冻结前端</text>
+<text x="732" y="1560.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">按验证 PSNR 选取 front.pt</text>
+<path d="M 518 1535 L 553 1535" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="561,1535 550,1529 550,1541"/>
+<rect x="946" y="1486" width="322" height="98" rx="12" fill="#FFFFFF" stroke="#AEC9F3" stroke-width="1.6"/>
+<text x="1107" y="1526.92" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="22" font-weight="700" text-anchor="middle" xml:space="preserve">拟合风险头与增益头</text>
+<text x="1107" y="1560.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">128 组拟合  ·  16 组校准阈值</text>
+<path d="M 902 1535 L 937 1535" stroke="#215BB6" stroke-width="2.5"/><polygon fill="#215BB6" points="945,1535 934,1529 934,1541"/>
+<rect x="52" y="1604" width="110" height="98" rx="13" fill="#DAF2EB" stroke="none" stroke-width="1.6"/>
+<text x="107" y="1661.28" fill="#087469" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="23" font-weight="700" text-anchor="middle" xml:space="preserve">预测</text>
+<rect x="183" y="1604" width="335" height="98" rx="12" fill="#FFFFFF" stroke="#9BD4C7" stroke-width="1.6"/>
+<text x="350.5" y="1644.92" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="22" font-weight="700" text-anchor="middle" xml:space="preserve">七位置高斯纠偏</text>
+<text x="350.5" y="1678.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">上移需纹理、深度、邻域中至少两票</text>
+<rect x="562" y="1604" width="340" height="98" rx="12" fill="#FFFFFF" stroke="#9BD4C7" stroke-width="1.6"/>
+<text x="732" y="1644.92" fill="#112842" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="22" font-weight="700" text-anchor="middle" xml:space="preserve">重新渲染与融合</text>
+<text x="732" y="1678.48" fill="#425A74" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">用新渲染的 G′ 与原 C 做两级门控</text>
+<path d="M 518 1653 L 553 1653" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="561,1653 550,1647 550,1659"/>
+<rect x="946" y="1604" width="322" height="98" rx="12" fill="#102D4B" stroke="none" stroke-width="1.6"/>
+<text x="1107" y="1644.92" fill="#FFFFFF" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="22" font-weight="700" text-anchor="middle" xml:space="preserve">最终下视图  ·  guard.png</text>
+<text x="1107" y="1678.48" fill="#D5E9FC" font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, WenQuanYi Micro Hei, sans-serif" font-size="18" font-weight="400" text-anchor="middle" xml:space="preserve">768 × 384  ·  RGB</text>
+<path d="M 902 1653 L 937 1653" stroke="#087469" stroke-width="2.5"/><polygon fill="#087469" points="945,1653 934,1647 934,1659"/>
+</svg>

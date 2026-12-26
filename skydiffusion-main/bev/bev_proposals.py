@@ -3,6 +3,7 @@ import torch
 
 from .runtime import solve
 from .baseline import scaled_intrinsics
+from .multiview import PROJECTION_POINTS
 from .source_depth import world_candidates
 
 
@@ -29,8 +30,10 @@ def propose_heights(inputs, coarse_prob, depths, target_hw, z_min, z_max, num_pe
     # moments are stored per bucket, independent of the number of views.
     bins = max(d, 8)
     sums = source_K.new_zeros(b, 2, bins * oh * ow)
-    for i in range(v):
-        world = world_candidates(source_K[:, i], inputs['c2w'][:, i], depths, h, w)
+
+    def splat_chunk(i, axis, prob, supported):
+        # Keep projection buffers local so they are released before the next chunk.
+        world = world_candidates(source_K[:, i], inputs['c2w'][:, i], axis, h, w)
         camera = solve(pose[:, :3, :3], world - pose[:, :3, 3, None])
         camera_z, z = camera[:, 2], world[:, 2]
         uv = (target_K @ camera)[:, :2] / camera_z[:, None].clamp_min(1e-7)
@@ -44,10 +47,7 @@ def propose_heights(inputs, coarse_prob, depths, target_hw, z_min, z_max, num_pe
         offset = torch.where(valid, z - z_min, 0.)
         bucket = (offset * ((bins - 1) / (z_max - z_min))).round().long()
 
-        # A flat PDF denotes missing stereo support. Squaring suppresses
-        # diffuse votes without discarding secondary peaks on supported rays.
-        prob = coarse_prob[:, i]
-        supported = prob.amax(1, keepdim=True) > prob.amin(1, keepdim=True)
+        # Squaring suppresses diffuse votes without discarding secondary peaks.
         mass = torch.where(supported, prob.square(), 0.).flatten(1) * valid
         moments = torch.stack((mass, mass * offset), 1)
         for ix, wx in ((x0, 1 - dx), (x0 + 1, dx)):
@@ -56,6 +56,15 @@ def propose_heights(inputs, coarse_prob, depths, target_hw, z_min, z_max, num_pe
                 index = bucket * (oh * ow) + (iy * ow + ix).clamp(0, oh * ow - 1)
                 sums.scatter_add_(2, index[:, None].expand_as(moments),
                                   moments * (wx * wy * inside)[:, None])
+
+    planes = max(1, PROJECTION_POINTS // (b * h * w))
+    for i in range(v):
+        # Individual chunks may be flat even when the full ray has support.
+        prob = coarse_prob[:, i]
+        supported = prob.amax(1, keepdim=True) > prob.amin(1, keepdim=True)
+        for start in range(0, d, planes):
+            band = slice(start, start + planes)
+            splat_chunk(i, depths[band], prob[:, band], supported)
 
     weight, moment = sums.view(b, 2, bins, oh, ow).unbind(1)
     # Asymmetric ties retain one representative per plateau and prevent

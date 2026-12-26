@@ -152,17 +152,25 @@ def build_area(root, previous, calibration):
         unions.append(union)
     if not samples or not set(original).issubset(s["target"]["id"] for s in samples):
         raise ValueError(f"Failed to preserve the original training samples in {root.name}")
-    required = {r["name"] for s in samples + calibration for r in [s["target"], *s["sources"]]}
-    for folder, suffix in (("images", ".png"), ("depths", ".exr"), ("cams", ".txt")):
+    check_frame_files(root, samples, calibration)
+    return samples, dict(candidates=len(targets), train=len(samples), preserved=len(previous),
+                         dropped=dict(dropped), min_source_gap=min(gaps), min_union=min(unions),
+                         mean_union=float(np.mean(unions)))
+
+
+def check_frame_files(root, samples, calibration):
+    """All four training views need a depth mask. Calibration keeps its EXR labels."""
+    training = {r["name"] for s in samples for r in [s["target"], *s["sources"]]}
+    all_frames = training | {r["name"] for s in calibration for r in [s["target"], *s["sources"]]}
+    for folder, suffix in (("images", ".png"), ("depths", ".exr"), ("cams", ".txt"),
+                           ("masks", ".png")):
+        required = training if folder == "masks" else all_frames
         directory = root / folder
         present = {p.relative_to(directory).as_posix() for p in directory.glob("*/*" + suffix)
                    if p.is_file() and p.stat().st_size}
         missing = {Path(name).with_suffix(suffix).as_posix() for name in required} - present
         if missing:
             raise FileNotFoundError(f"{len(missing)} missing in {directory}, e.g. {min(missing)}")
-    return samples, dict(candidates=len(targets), train=len(samples), preserved=len(previous),
-                         dropped=dict(dropped), min_source_gap=min(gaps), min_union=min(unions),
-                         mean_union=float(np.mean(unions)))
 
 
 def build(whu):

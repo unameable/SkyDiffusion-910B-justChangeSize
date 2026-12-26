@@ -94,7 +94,7 @@ def _front_end(device):
     return model
 
 
-def _surface(inputs, guided, probabilities, prepared):
+def _surface(inputs, guided, probabilities, prepared, *, fine_features=None):
     """Expose the exact sorted target-kernel table, preserving the frozen renderer."""
     from bev.local_reliability import signals_from_probabilities
     head = guided.voxel_gaussian
@@ -112,7 +112,8 @@ def _surface(inputs, guided, probabilities, prepared):
     try:
         sys.setprofile(capture)
         sf, signals = signals_from_probabilities(inputs, guided, probabilities,
-                                                 return_surface=True, prepared=prepared)
+                                                 fine_features=fine_features, return_surface=True,
+                                                 prepared=prepared)
     finally:
         sys.setprofile(previous)
     if int(sf["voxel_count"].item()) == 0:
@@ -144,7 +145,7 @@ def export_scene(inputs, device=None, *, image_hw=None):
         for ids in ([0, 1], [0, 2], [1, 2], [0, 1, 2]):
             sub = {k: v[:, ids] if k in ("images", "K", "c2w") else v
                    for k, v in batch.items()}
-            prob = g.source_probabilities(sub)
+            prob, fine_features = g.source_for_render(sub)
             prepared = g.prepare(sub, prob)
             if g.cost_surface_enabled:
                 h = prepared.height
@@ -158,12 +159,12 @@ def export_scene(inputs, device=None, *, image_hw=None):
             seen = project_heights(sub, h[:, None])[1].all(1)[0, 0]
             inside.append(seen & prepared.supported[0] if g.cost_surface_enabled else seen)
             if len(ids) == 2:
-                del prob, prepared
+                del prob, fine_features, prepared
                 if not g.cost_surface_enabled:
                     del original, logits, evidence, support, scores
         # The last pass uses ABC. Both the rasterizer and confidence gate use it.
-        sf, signals, obs = _surface(batch, g, prob, prepared)
-        del prepared
+        sf, signals, obs = _surface(batch, g, prob, prepared, fine_features=fine_features)
+        del prepared, fine_features
         curve = support_weighted_predictions(model.single, batch)["support_ABC"]
         scene.update(obs)
         values = dict(h=torch.stack(heights), inside=torch.stack(inside).all(0),

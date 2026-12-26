@@ -23,7 +23,7 @@ VALIDATION = PROJECT / "data_splits/geometry_validation_20_20261020/manifest.jso
 REPLICA = Path("results/gs_pair_rank_20261214/replica/replica2.json")
 LARGE = PROJECT / "data_splits/whu_large/train_manifest.json"
 sys.path.insert(0, str(ROOT / PROJECT))
-from bev.data_options import validate_training_split
+from bev.data_options import DEFAULT_SPLIT, validate_training_split
 
 
 def source_files():
@@ -36,15 +36,23 @@ def source_files():
                  "configs/dav2-small/preprocessor_config.json", "tools/bev_matching_visibility.py",
                  "tools/check_910b.py", "tools/build_whu_large.py",
                  "tests/test_heads_sampling.py", "tests/test_training_data.py",
+                 "tests/test_depth_supervision.py", "tests/test_split_defaults.py",
+                 "tests/test_mask_preflight.py",
                  "tests/test_native_matching.py", "tests/test_native_gaussian.py",
-                 "tests/test_native_resolution.py"):
+                 "tests/test_candidate_geometry.py", "tests/test_depth_candidates.py",
+                 "tests/test_npu_geometry.py", "tests/test_npu_parity.py",
+                 "tests/test_voxel_index.py", "tests/test_gaussian_composite.py",
+                 "tests/test_split_gaussian.py", "tests/test_split_integration.py",
+                 "tests/test_native_resolution.py", "tests/test_mv_transformer.py"):
         yield PROJECT / name
     # Keep this list explicit: after a transfer --check must detect missing modules.
     for module in ("__init__", "baseline", "bev_feedback", "bev_proposals", "cost_surface",
                    "dataset", "data_options", "training_data", "depth_feature_inference", "depth_feature_residual", "depth_fusion",
-                   "geometry", "guided_voxel_gaussian", "height", "height_consistency",
+                   "geometry", "guided_voxel_gaussian", "gaussian_composite", "voxel_index",
+                   "height", "height_consistency",
                    "local_reliability", "matching_occlusion", "multiview", "output_blend",
                    "output_blend_model", "paths", "resolution", "runtime", "scratch", "source_depth",
+                   "mv_transformer", "residual_encoder", "depth_candidates",
                    "source_depth_data", "source_depth_multiscale", "trainable_depth_features"):
         yield PROJECT / "bev" / f"{module}.py"
     for module in ("cost_surface", "feedback", "multiview", "proposals", "scratch"):
@@ -58,7 +66,7 @@ def source_files():
     yield LARGE.with_name("report.json")
 
 
-def frames(manifest, count, train):
+def frames(manifest, count, train, *, legacy_depth=False):
     spec = json.loads((ROOT / manifest).read_bytes())
     samples = spec["samples"]
     expected_split = "train" if train else "val"
@@ -83,9 +91,12 @@ def frames(manifest, count, train):
                 yield base / "images" / name
             if train:
                 yield base / "depths" / name.with_suffix(".exr")
+                # Calibration reads the original EXR labels independently.
+                if not legacy_depth and manifest != SPLITS / "holdout_manifest.json":
+                    yield base / "masks" / name
 
 
-def inventory(whu, split="small"):
+def inventory(whu, split=DEFAULT_SPLIT, *, legacy_depth=False):
     files = {path: ROOT / path for path in source_files()}
     # Always start with the public template. Never read local .env credentials.
     files[Path(".env")] = ROOT / ".env.example"
@@ -103,24 +114,32 @@ def inventory(whu, split="small"):
         manifests.append((LARGE, report["train"], True))
     for manifest, count, train in manifests:
         files[manifest] = ROOT / manifest
-        for path in frames(manifest, count, train):
+        for path in frames(manifest, count, train, legacy_depth=legacy_depth):
             files[DATA / path] = whu / path
-    missing = [str(p) for p in dict.fromkeys(files.values()) if not p.is_file() or not p.stat().st_size]
+    missing = [p for p in dict.fromkeys(files.values()) if not p.is_file() or not p.stat().st_size]
     if missing:
         hint = " Set WHU_ROOT to the full WHU_OMVS folder for --split large." if split == "large" else ""
-        raise ValueError(f"{len(missing)} missing or empty files.{hint} First 10:\n" + "\n".join(missing[:10]))
+        masks = [p for p in missing if "masks" in p.parts]
+        if masks:
+            hint += f" Missing or empty training depth masks: {len(masks)} (e.g. {masks[0]})."
+        raise ValueError(f"{len(missing)} missing or empty files.{hint} First 10:\n"
+                         + "\n".join(map(str, missing[:10])))
     return files
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--whu-root", type=Path, help="Directory containing train/train and test/test")
-    parser.add_argument("--split", choices=("small", "large"), default="small",
-                        help="large checks or copies all files required by the extended manifest")
+    parser.add_argument("--split", choices=("small", "large"), default=DEFAULT_SPLIT,
+                        help="Training manifest to check or copy (default: %(default)s)")
+    parser.add_argument("--legacy-depth", action="store_true",
+                        help="Check an older run that used only EXR depth labels (requires --check)")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--out", type=Path, help="New folder to create. Existing destinations are refused.")
     action.add_argument("--check", action="store_true", help="Check the files without copying anything")
     args = parser.parse_args()
+    if args.legacy_depth and not args.check:
+        parser.error("--legacy-depth is only supported with --check")
     try:
         if args.out is not None and args.out.exists():
             raise FileExistsError(f"Choose a new output directory: {args.out}")
@@ -128,7 +147,7 @@ def main():
             whu = ROOT / PROJECT / Path(os.getenv("WHU_ROOT") or "datasets/WHU_OMVS").expanduser()
         else:
             whu = args.whu_root.expanduser()
-        files = inventory(whu, args.split)
+        files = inventory(whu, args.split, legacy_depth=args.legacy_depth)
         count = 48 if args.split == "small" else json.loads((ROOT / LARGE.with_name("report.json")).read_bytes())["train"]
         size = sum(p.stat().st_size for p in files.values())
         print(f"Verified inputs for {len(files)} files ({size / 2**20:.1f} MiB): "

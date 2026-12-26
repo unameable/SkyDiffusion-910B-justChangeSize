@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2
 import numpy as np
 import torch
+from bev.data_options import DEFAULT_SPLIT
 from bev.dataset import WHUOMVSDataset, load_frame
 from bev.paths import PROJECT, SPLITS, VAL_MANIFEST, WHU_ROOT, train_manifest
 from bev.runtime import add_device_argument, configure_device, device_name, synchronize
@@ -33,7 +34,7 @@ def check_backend(device):
         raise RuntimeError("Matrix multiplication or backward failed")
 
 
-def check_data(full, split, hw):
+def check_data(full, split, hw, *, legacy_depth=False):
     print("WHU_ROOT", WHU_ROOT)
     print(f"WHU RGB {hw[1]}x{hw[0]}")
     print("OpenCV", cv2.__version__, next((s.strip() for s in cv2.getBuildInformation().splitlines()
@@ -47,7 +48,8 @@ def check_data(full, split, hw):
         supervised = name in ("train", "holdout")
         root = WHU_ROOT / ("train/train" if supervised else "test/test")
         if name == "train":
-            ds = JointTrainingDataset(root, manifest, "train", image_hw=hw)
+            ds = JointTrainingDataset(root, manifest, "train", image_hw=hw,
+                                      use_depth_masks=not legacy_depth)
         else:
             ds = WHUOMVSDataset(root, manifest, "train" if supervised else "val", supervised, hw, 3)
         if count is not None and len(ds) != count:
@@ -62,10 +64,13 @@ def check_data(full, split, hw):
                 raise ValueError(f"Unexpected image dimensions in {sample['sample_id']}")
             if supervised:
                 labels = sample["supervision"]
-                if name == "train" and (labels["rgb"].shape != (3, *hw)
-                                        or labels["target_depth"].shape != hw
-                                        or labels["source_depth"].shape != (3, hw[0] // 2, hw[1] // 2)):
-                    raise ValueError(f"Supervision grid mismatch in {sample['sample_id']}")
+                if name == "train":
+                    grids = {"rgb": (3, *hw), "target_depth": hw, "valid": hw}
+                    for key, stride in (("source_depth", 2), ("coarse_source_depth", 4)):
+                        grids[key] = grids[key + "_valid"] = (3, hw[0] // stride, hw[1] // stride)
+                    for key, expected in grids.items():
+                        if key not in labels or labels[key].shape != expected:
+                            raise ValueError(f"{key} grid mismatch in {sample['sample_id']}")
                 target_valid = labels["valid" if name == "train" else "target_depth_valid"]
                 if not target_valid.any() or not labels["source_depth_valid"].any(axis=(1, 2)).all():
                     raise ValueError(f"No valid depth in at least one view of {sample['sample_id']}")
@@ -80,14 +85,16 @@ def check_data(full, split, hw):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_device_argument(parser)
-    parser.add_argument("--split", choices=("small", "large"), default="small")
+    parser.add_argument("--split", choices=("small", "large"), default=DEFAULT_SPLIT)
+    parser.add_argument("--legacy-depth", action="store_true",
+                        help="Check an older run that used only EXR depth labels")
     parser.add_argument("--resolution", choices=tuple(RESOLUTIONS), default="native")
     parser.add_argument("--all", action="store_true", help="Decode every group instead of the first of each split")
     args = parser.parse_args()
     configure_device(parser, args.device)
     torch.set_num_threads(1)
     check_backend(args.device)
-    check_data(args.all, args.split, RESOLUTIONS[args.resolution])
+    check_data(args.all, args.split, RESOLUTIONS[args.resolution], legacy_depth=args.legacy_depth)
     for strength in (None, 0.):
         model = build_scratch(scratch_config(), strength)
         if strength is not None:

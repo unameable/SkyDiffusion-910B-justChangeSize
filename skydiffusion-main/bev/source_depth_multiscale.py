@@ -5,7 +5,9 @@ from torch.nn import functional as F
 
 from .baseline import scaled_intrinsics
 from .bev_feedback import BEVFeedback
+from .depth_candidates import FineDepthCandidates
 from .matching_occlusion import prepare_visibility_volume
+from .residual_encoder import MultiViewFeatures
 from .source_depth import SourceDepthNet, match_rows, reference_cost
 
 
@@ -18,7 +20,8 @@ class MultiScaleSourceDepthNet(nn.Module):
     """
 
     def __init__(self, depth_min=180., depth_max=360., depth_bins=48,
-                 channels=8, feature_stride=2, cost_temperature=.1):
+                 channels=8, feature_stride=2, cost_temperature=.1, feedback_features=None,
+                 fine_depth_bins=None, local_depth_bins=0):
         super().__init__()
         if feature_stride not in (1, 2, 4):
             raise ValueError('Expected feature stride 1, 2 or 4')
@@ -26,6 +29,18 @@ class MultiScaleSourceDepthNet(nn.Module):
         self.coarse = SourceDepthNet(depth_min, depth_max, depth_bins, channels,
                                      feature_stride=1, cost_temperature=cost_temperature)
         self.config = dict(self.coarse.config, feature_stride=feature_stride)
+        # Old configurations reproject every depth at both resolutions.
+        self.candidates = None
+        if fine_depth_bins is not None:
+            self.candidates = FineDepthCandidates(depth_bins, fine_depth_bins, local_depth_bins)
+            self.config.update(fine_depth_bins=fine_depth_bins, local_depth_bins=local_depth_bins)
+        elif local_depth_bins:
+            raise ValueError('local_depth_bins requires fine_depth_bins')
+        if feedback_features is not None:
+            if feature_stride != 2:
+                raise ValueError('Feedback feature pyramid requires feature_stride=2')
+            self.config['feedback_features'] = dict(feedback_features)
+        self.view_features = None
         # Installed separately after loading the unmodified pretrained network.
         self.visibility_gate = None
         self.consistency_strength = 0.
@@ -58,6 +73,12 @@ class MultiScaleSourceDepthNet(nn.Module):
         self.bev_feedback = BEVFeedback(config, self.config['channels'],
                                         self.config['cost_temperature']).to(self.depth_values)
         self.bev_feedback.train(self.training)
+        # Older saved configurations omit feedback_features. Their state dicts
+        # and optimizer groups must remain loadable without new parameters.
+        if 'feedback_features' in self.config:
+            self.view_features = MultiViewFeatures(
+                self.config['channels'], **self.config['feedback_features']
+            ).to(self.depth_values).train(self.training)
         self.feedback_enabled = True
 
     def _coarse_result(self, inputs):
@@ -80,11 +101,18 @@ class MultiScaleSourceDepthNet(nn.Module):
         flat_images = images.flatten(0, 1)
         # Bilinear resizing and both scaled intrinsics use pixel-centre coordinates.
         coarse_images = F.interpolate(flat_images, coarse_hw, mode='bilinear', align_corners=False)
-        return self.coarse({
+        coarse_delta, fine_delta = (None, None)
+        if self.view_features is not None:
+            coarse_delta, fine_delta = self.view_features(images)
+        result = self.coarse({
             'images': coarse_images.reshape(batch, views, 3, *coarse_hw),
             'K': scaled_intrinsics(cameras, (height, width), coarse_hw),
             'c2w': poses,
-        })
+        }, feature_delta=coarse_delta)
+        # Reuse one pyramid per batch for both matching grids.
+        if fine_delta is not None:
+            result['fine_delta'] = fine_delta
+        return result
 
     @staticmethod
     def _supported_coarse_prob(coarse_result, coarse_prob):
@@ -98,7 +126,8 @@ class MultiScaleSourceDepthNet(nn.Module):
         result = self._coarse_result(inputs)
         return self._supported_coarse_prob(result, result['log_probabilities'].exp())
 
-    def forward(self, inputs, *, return_matching=False, visibility_gate=None):
+    def forward(self, inputs, *, return_matching=False, visibility_gate=None,
+                return_fine_features=False, return_coarse=False):
         coarse_result = self._coarse_result(inputs)
         images, cameras, poses = inputs['images'], inputs['K'], inputs['c2w']
         batch, views, _, height, width = images.shape
@@ -124,6 +153,8 @@ class MultiScaleSourceDepthNet(nn.Module):
         prior = (0.95 * prior + 0.05 / depth_bins).log()
 
         features = self.detail_encoder(flat_images).reshape(batch, views, -1, *fine_hw)
+        if 'fine_delta' in coarse_result:
+            features = features + coarse_result['fine_delta']
         feedback = None
         if self.feedback_enabled:
             feedback = self.bev_feedback(inputs, supported, features, self.depth_values).unbind(1)
@@ -133,13 +164,22 @@ class MultiScaleSourceDepthNet(nn.Module):
         priors = prior.unbind(1)
 
         def score_rows(features, ref, rows):
-            match = reference_cost(features, fine_cameras, poses, self.depth_values, ref,
-                                   visibility_gate=gate, visibility_volume=visibility_volume,
-                                   consistency_volume=consistency_volume, rows=rows)
-            cost, count = match[:2]
             band = rows if rows is not None else slice(None)
-            context = features[:, ref, :, None, band, :].expand(-1, -1, depth_bins, -1, -1)
             ref_prior = priors[ref][..., band, :]
+            queries = self.depth_values
+            if self.candidates is not None:
+                # Detach only the discrete choice. The full log prior below
+                # still propagates gradients through both matching stages.
+                peak = ref_prior.detach().argmax(1)
+                queries = self.candidates(self.depth_values, peak)
+            match = reference_cost(features, fine_cameras, poses, queries, ref,
+                                   visibility_gate=gate, visibility_volume=visibility_volume,
+                                   consistency_volume=consistency_volume, rows=rows,
+                                   volume_depths=self.depth_values)
+            if self.candidates is not None:
+                match = self.candidates.restore(match, peak)
+            cost, count = match[:2]
+            context = features[:, ref, :, None, band, :].expand(-1, -1, depth_bins, -1, -1)
             evidence = torch.cat((cost, context, count / (views - 1), depth_axis[..., band, :],
                                   ref_prior.unsqueeze(1)), dim=1)
             if feedback is None:
@@ -160,7 +200,7 @@ class MultiScaleSourceDepthNet(nn.Module):
         scores, supports = [], []
         matching_costs = []
         for ref in range(views):
-            result = match_rows(features, ref, score_rows, halo=1)
+            result = match_rows(features, ref, score_rows, halo=1, depth_bins=depth_bins)
             scores.append(result[0])
             supports.append(result[1])
             if return_matching:
@@ -180,4 +220,12 @@ class MultiScaleSourceDepthNet(nn.Module):
         if return_matching:
             result.update(matching_cost=torch.stack(matching_costs, 1),
                           coarse_log_prior=prior, depth_values=self.depth_values)
+        if return_coarse:
+            # Supervise the actual coarse prediction before interpolation, the
+            # uniform prior mixture, and discrete selection of fine candidates.
+            result['coarse'] = {key: coarse_result[key] for key in ('depth', 'log_probabilities')}
+        if return_fine_features:
+            # Reuse the exact descriptors seen by the fine matcher, including
+            # the multiview residual when enabled. Keep the gradient path live.
+            result['fine_features'] = features
         return result

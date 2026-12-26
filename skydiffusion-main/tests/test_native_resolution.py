@@ -32,7 +32,7 @@ class ResolutionTests(unittest.TestCase):
         x, y = sample["inputs"], sample["supervision"]
         self.assertEqual(tuple(x["target_hw"]), NATIVE_HW)
         for i, r in enumerate([*rec["sources"], rec["target"]]):
-            frame = load_frame(ds.root / rec["area"], r)
+            frame = load_frame(ds.root / rec["area"], r, use_depth_mask=True)
             rgb, K = (x["images"][i], x["K"][i]) if i < 3 else (y["rgb"], x["target_K"])
             np.testing.assert_array_equal(np.rint(rgb.transpose(1, 2, 0)*255), frame["rgb"])
             np.testing.assert_array_equal(K, frame["K"].astype(np.float32))
@@ -122,7 +122,8 @@ class ResolutionTests(unittest.TestCase):
         torch.nn.init.normal_(head.refine[-1].weight, std=.02)
         model = RefinedSourceDepth(MultiScaleSourceDepthNet(6., 9., 4, channels=4), head, Patches())
         def evaluate():
-            out = model(x)
+            out = model(x, return_fine_features=True)
+            self.assertEqual(out['fine_features'].shape, (1, 3, 4, 4, 6))
             grads = torch.autograd.grad(out['depth'].mean(), (x['images'], *head.parameters()))
             return out, grads
         dense = evaluate()

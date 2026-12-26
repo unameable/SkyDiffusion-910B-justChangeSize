@@ -17,7 +17,8 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import default_collate
 
-from bev.data_options import add_data_options, resolve_data_options, split_digest, validate_training_split
+from bev.data_options import (DEFAULT_COARSE_DEPTH_WEIGHT, add_data_options, resolve_data_options,
+                              split_digest, validate_training_split)
 from bev.dataset import load_frame, WHUOMVSDataset
 from bev.depth_feature_inference import install_depth_feature_residual
 from bev.guided_voxel_gaussian import GuidedVoxelGaussian
@@ -89,13 +90,14 @@ class JointFront(nn.Module):
         self.local = Gate(self.core.local_policy)
         self.output = Gate(self.core.output_policy)
 
-    def forward(self, x):
+    def forward(self, x, *, return_coarse=False):
         g = self.core.guided
         if not g.cost_surface_enabled:
             g.strength = self.strength[0]
-        source = g.source_result(x)
+        source = g.source_result(x, return_coarse=return_coarse)
         surface, signals = signals_from_probabilities(
-            x, g, source["log_probabilities"].exp(), return_surface=True)
+            x, g, source["log_probabilities"].exp(), fine_features=source.get("fine_features"),
+            return_surface=True)
         curve = support_weighted_predictions(self.core.single, x)["support_ABC"]
         guided = surface["rgb"]
         maps = _smooth_tiles(tile_means(signals, self.local.tile), self.local.tile, guided.shape[-2:])
@@ -142,19 +144,36 @@ def on_device(data, device):
     return {k: v.to(device) for k, v in data.items()}
 
 
-def objective(net, x, y):
-    rgb, curve, surface, depth, _ = net(x)
+def objective(net, x, y, *, coarse_weight=DEFAULT_COARSE_DEPTH_WEIGHT, metrics=None):
+    rgb, curve, surface, depth, _ = net(x, return_coarse=coarse_weight > 0)
     target = y["rgb"]
     if any(value.shape != target.shape for value in (rgb, curve, surface["rgb"], x["images"][:, 0])):
         raise ValueError("Source, target and rendered RGB must share the training resolution")
     mse = F.mse_loss(rgb, target)
     aux = F.mse_loss(curve, target) + F.mse_loss(surface["rgb"], target)
-    depth_loss, _ = source_depth_loss(depth, y, net.core.guided.depth.depth_values)
+    axis = net.core.guided.depth.depth_values
+    depth_loss, fine_stats = source_depth_loss(depth, y, axis)
+    if metrics is not None:
+        metrics["fine_loss"] = depth_loss.detach()
+        metrics["fine_mae"] = fine_stats["depth_mae"].detach()
+        metrics["fine_valid"] = y["source_depth_valid"].float().mean()
+    if coarse_weight > 0:
+        coarse_labels = {"source_depth": y["coarse_source_depth"],
+                         "source_depth_valid": y["coarse_source_depth_valid"]}
+        coarse_loss, coarse_stats = source_depth_loss(depth["coarse"], coarse_labels, axis)
+        depth_loss = depth_loss + coarse_weight * coarse_loss
+        if metrics is not None:
+            metrics["coarse_loss"] = coarse_loss.detach()
+            metrics["coarse_mae"] = coarse_stats["depth_mae"].detach()
+            metrics["coarse_valid"] = coarse_labels["source_depth_valid"].float().mean()
     label = target_world_height(x, y["target_depth"])
     valid = y["valid"] & torch.isfinite(label)
     if net.core.guided.cost_surface_enabled:
         valid = valid & surface["in_bounds"]
     height_loss = F.l1_loss(surface["height"][valid], label[valid]) if valid.any() else mse * 0
+    if metrics is not None:
+        metrics["height_mae"] = height_loss.detach()
+        metrics["height_valid"] = valid.float().mean()
     # Full-frame RGB is primary. Retain direct supervision on both geometry branches.
     return mse + .1 * aux + .001 * depth_loss + .0002 * height_loss, mse
 
@@ -219,7 +238,8 @@ def train(args, out):
     torch.manual_seed(args.seed)
     root = project_path(args.whu_root)
     hw = RESOLUTIONS[args.resolution]
-    train_ds = JointTrainingDataset(root / "train/train", train_manifest(args.split), "train", image_hw=hw)
+    train_ds = JointTrainingDataset(root / "train/train", train_manifest(args.split), "train",
+                                    image_hw=hw, use_depth_masks=args.use_depth_masks)
     val_ds = WHUOMVSDataset(root / "test/test", VAL_MANIFEST,
                             "val", False, hw, 3)
     holdout = json.loads((SPLITS / "holdout_manifest.json").read_bytes())["samples"]
@@ -235,6 +255,8 @@ def train(args, out):
     print(f"WHU {args.split}: {len(train_ds)} groups, {len(loader.sampler)} used, "
           f"RGB={hw[1]}x{hw[0]}, batch={args.batch_size}, workers={args.num_workers}, "
           f"{len(loader)} updates/epoch", flush=True)
+    print(f"Depth supervision: masks={args.use_depth_masks}, "
+          f"coarse={args.coarse_depth_weight:g}, fine=1", flush=True)
     cost_strength = args.consistency_strength if args.cost_surface else None
     power = args.splat_power
     feedback = args.bev_feedback
@@ -266,6 +288,26 @@ def train(args, out):
         initialize_from_v64(net, args.init_front)
     if feedback:
         net.core.guided.depth.enable_bev_feedback(net.core.guided.sweep.config)
+        pyramid = net.core.guided.depth.view_features
+        if pyramid is not None:
+            print(f"Shared ResNet + {len(pyramid.transformer.layers)}-layer Multi-view Transformer "
+                  "+ coarse/fine geometric matching + BEV Feedback", flush=True)
+        else:
+            print("Original geometric matching + BEV Feedback (no Transformer)", flush=True)
+    if config is not None:
+        options = config["depth"]
+        bins = options["depth_bins"]
+        fine = options.get("fine_depth_bins", bins)
+        local = options.get("local_depth_bins", 0)
+        print(f"Depth candidates: coarse={bins}, fine={fine} ({fine-local} global + {local} local), "
+              f"posterior={bins}", flush=True)
+    voxel = net.core.guided.voxel_gaussian
+    if voxel.voxel_refiner is not None:
+        widths = [3 * voxel.config["hidden_channels"], *voxel.config["refinement_channels"],
+                  voxel.config["hidden_channels"]]
+        print("Dual-scale voxel refinement:", " -> ".join(map(str, widths)), flush=True)
+    if voxel.prediction_head == "split":
+        print("Split Gaussian head: geometry (7) + opacity (1) + RGB residual (3)", flush=True)
     net = net.to(args.device)
     groups = parameter_groups(net, args)
     counts = {g["name"]: sum(p.numel() for p in g["params"]) for g in groups}
@@ -291,11 +333,18 @@ def train(args, out):
         loader.sampler.epoch = epoch
         net.train()
         seen = 0
+        geometry_totals = {}
         for j, batch in enumerate(loader, 1):
             seen += len(batch["sample_id"])
             optimizer.zero_grad(set_to_none=True)
+            metrics = {}
             loss, mse = objective(net, on_device(batch["inputs"], args.device),
-                                  on_device(batch["supervision"], args.device))
+                                  on_device(batch["supervision"], args.device),
+                                  coarse_weight=args.coarse_depth_weight, metrics=metrics)
+            # Weight the last partial batch by its actual size. Keep detached
+            # scalars on the device until the epoch report.
+            for name, value in metrics.items():
+                geometry_totals[name] = geometry_totals.get(name, 0.) + value * len(batch["sample_id"])
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss for {batch['sample_id']}")
             loss.backward()
@@ -314,6 +363,8 @@ def train(args, out):
             raise RuntimeError("Non-finite validation score")
         report = dict(epoch=epoch, front_psnr=score, by_image=rows, gradient_norms=norms,
                       samples=seen, updates=len(loader), batch_size=args.batch_size, image_hw=hw)
+        report["train_geometry"] = {key: (total / seen).item() for key, total in geometry_totals.items()}
+        print("Training geometry:", report["train_geometry"], flush=True)
         if args.device in ("cuda", "npu"):
             report["peak_mib"] = round(getattr(torch, args.device).max_memory_allocated() / 2 ** 20)
         with (out / "metrics.jsonl").open("a", encoding="utf-8") as f:

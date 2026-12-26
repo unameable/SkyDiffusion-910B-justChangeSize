@@ -6,13 +6,16 @@ from pathlib import Path, PurePosixPath
 from .resolution import RESOLUTIONS
 
 DEFAULT_BATCH_SIZE = 4
+DEFAULT_SPLIT = "large"
+DEFAULT_COARSE_DEPTH_WEIGHT = 0.5
 
 
 def add_data_options(parser):
     parser.add_argument("--resolution", choices=tuple(RESOLUTIONS),
                         help="native: original 768x384 (default), legacy: previous 192x96")
     parser.add_argument("--split", choices=("small", "large"),
-                        help="small: original 48 groups (default); large: extended WHU manifest")
+                        help=f"WHU training manifest (new runs: {DEFAULT_SPLIT}, resume: saved split). "
+                             "Use small for the original 48 groups.")
     parser.add_argument("--whu-root", help="Root containing train/train and test/test, relative to inner project or absolute")
     parser.add_argument("--batch-size", type=int,
                         help=f"Groups per update (new runs: {DEFAULT_BATCH_SIZE}, resume: saved batch size)")
@@ -31,15 +34,22 @@ def resolve_data_options(parser, args, resume_dir):
         if not path.is_file():
             parser.error(f"Missing saved run config: {path}")
         old = json.loads(path.read_bytes())["options"]
-    for key, fallback in (("split", "small"), ("resolution", "legacy"),
-                          ("batch_size", 1), ("head_samples", None), ("head_points", None)):
-        previous = old.get(key, fallback)
-        supplied = getattr(args, key)
-        if resume_dir is not None:
+        # Keep the original supervision and loss scale of existing runs.
+        args.use_depth_masks = old.get("use_depth_masks", False)
+        args.coarse_depth_weight = old.get("coarse_depth_weight", 0.0)
+        # Runs saved before split selection used the original 48 groups.
+        for key, fallback in (("split", "small"), ("resolution", "legacy"),
+                              ("batch_size", 1), ("head_samples", None), ("head_points", None)):
+            previous = old.get(key, fallback)
+            supplied = getattr(args, key)
             if supplied is not None and supplied != previous:
                 parser.error(f"Resume requires the original {key}={previous}")
             setattr(args, key, previous)
-    args.split = args.split or "small"
+    else:
+        args.use_depth_masks = True
+        args.coarse_depth_weight = DEFAULT_COARSE_DEPTH_WEIGHT
+        if args.split is None:
+            args.split = DEFAULT_SPLIT
     args.resolution = args.resolution or "native"
     native = args.resolution == "native"
     if args.batch_size is None:

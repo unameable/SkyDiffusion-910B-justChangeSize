@@ -13,7 +13,8 @@ class JointTrainingDataset(SourceDepthDataset):
     def __getitem__(self, index):
         sample = super().__getitem__(index)
         rec = self.samples[index]
-        target = load_frame(self.root / rec["area"], rec["target"], True, self.image_hw)
+        target = load_frame(self.root / rec["area"], rec["target"], True, self.image_hw,
+                            use_depth_mask=self.use_depth_masks)
         sample["inputs"].update(target_hw=np.array(self.image_hw, dtype=np.int64),
                                 target_K=target["K"].astype(np.float32),
                                 target_c2w=target["c2w"].astype(np.float32))
