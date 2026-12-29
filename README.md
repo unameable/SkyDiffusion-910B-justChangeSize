@@ -2,12 +2,17 @@
 
 给定同一区域的 **3 张斜视图**、源相机和目标相机的标定参数，模型生成 **1 张 768×384 的下视图**。训练时使用下视图和深度标签做监督，预测时只需源图和相机标定。
 
+<<<<<<< HEAD
 [原始 SkyDiffusion](https://opendatalab.github.io/skydiffusion/) 使用扩散模型从街景生成航拍图。本仓库将任务改为从 WHU-OMVS 的多张斜视航拍图合成下视图。模型根据相机标定和多视角深度匹配估计场景几何，再融合曲面取色与高斯渲染结果。项目面向单张昇腾 910B3 从头训练，无需下载旧权重。
+=======
+[原始 SkyDiffusion](https://opendatalab.github.io/skydiffusion/) 使用扩散模型从街景生成航拍图。本仓库将任务改为从 WHU-OMVS 的多张斜视航拍图合成下视图。模型根据相机标定和多视角深度匹配估计场景几何，再融合曲面取色与高斯渲染结果。整个流程可在单张昇腾 910B3 上从头训练，无需下载旧权重。
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
 
 **[910B3 训练指南](ASCEND_910B.md)** · [数据集与目录结构](ASCEND_910B.md#21-数据放在哪里) · [训练清单筛选报告](skydiffusion-main/data_splits/whu_large/report.json)
 
 ## 相比初版 910B3 迁移包，改了什么
 
+<<<<<<< HEAD
 下表对比 V6.4 + BEV Feedback 的两版联合训练流程。当前列采用训练指南中的 `large` 配置，图像尺寸均按宽 × 高表示。
 
 | 项目 | 初版迁移包 | 当前版本 |
@@ -21,6 +26,13 @@
 | 前端可训练参数 | 50,969 | 2,795,769 |
 | 每轮训练样本 | 固定 48 组 | 4,306 组，包含原有 48 组 |
 | 几何监督 | 细级深度和目标高度按有限正深度筛选 | 粗、细两级深度与目标高度均使用 WHU 有效区域掩码 |
+=======
+下表对比同一套 V6.4 + BEV Feedback 联合训练流程。当前列采用训练指南中的 `large` 配置，图像尺寸均按宽 × 高表示。
+
+| 项目 | 初版迁移包 | 当前版本 |
+| --- | --- | --- |
+| 每轮训练样本 | 固定 48 组 | 4,306 组，包含原有 48 组 |
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
 | 数据加载 | 首次读取时解码，逐组缓存在 CPU 内存中 | `DataLoader` 按批读取，支持多进程和预取 |
 | 每次参数更新 | 固定 1 组 | 默认 4 组，最后一批保留剩余 2 组 |
 | 每轮参数更新 | 48 次 | 1,077 次 |
@@ -28,6 +40,7 @@
 | 粗粒度 / 细粒度匹配 | 48×24 / 96×48 | 192×96 / 384×192 |
 | 断点恢复 | 恢复模型、优化器和轮次 | 额外核对数据清单、分辨率和批量，避免续训时混用配置 |
 
+<<<<<<< HEAD
 ### Transformer 和几何匹配如何配合
 
 **Transformer 负责交换特征，相机标定仍然决定每个深度候选投影到邻图的哪个位置。** 粗、细两级分别建立代价体（Cost Volume），记录同一像素在不同深度下的跨视角特征差异和有效视角数。
@@ -93,6 +106,8 @@
 
 读图和训练后的纠偏数据处理仍使用 CPU。当前已在本地 CPU 上对照新旧算法的前向结果和梯度，910B3 实机兼容性、显存占用及速度尚未验证。
 
+=======
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
 ### 大数据集如何加载
 
 训练进程先读取[样本清单](skydiffusion-main/data_splits/whu_large/train_manifest.json)，每轮按随机种子和轮次打乱顺序。[数据加载器](skydiffusion-main/bev/training_data.py)在 CPU 上读取图片、相机参数和深度图，组成批次后，训练进程只把当前批次的输入和监督数据送到 NPU。**整套数据集留在磁盘上。**
@@ -105,31 +120,53 @@
 
 为控制高分辨率训练的显存占用，[多视角匹配](skydiffusion-main/bev/source_depth.py)按带重叠的行块计算，[表面投影](skydiffusion-main/bev/cost_surface.py)按深度分块，反向传播时重新计算部分中间结果。实际画质仍需在相同验证样本上比较。
 
+<<<<<<< HEAD
 ### 纠偏和旧模型兼容
 
 从头训练使用[模型配置](skydiffusion-main/configs/v64_scratch.json)。在 `depth` 下，`depth_bins` 控制粗级和最终概率的档数，`fine_depth_bins` 是细级投影总数，`local_depth_bins` 是其中的局部候选数。新配置默认启用 `split` 三分支预测头。
 
 预测和续训按检查点保存的结构加载。缺少 `fine_depth_bins` 时两级继续使用同一组全局候选。缺少 `prediction_head` 时保留旧单头，缺少 `refinement_channels` 时保留单尺度六邻域聚合。
+=======
+### 联合训练保留了哪些设计
+
+粗粒度匹配先估计每个像素的深度分布，细粒度匹配用它作为先验。[BEV Feedback](skydiffusion-main/bev/bev_feedback.py) 从目标视角反查各张源图，把跨视角匹配信息送回细粒度网络。三部分共用一次反向传播，由同一个 AdamW 优化器更新。
+
+两版联合训练前端均有 **50,969 个可训练参数**，包含粗粒度匹配 6,897 个、细粒度匹配 4,945 个、Feedback 864 个，以及曲面取色、高斯渲染和融合门控参数。提高分辨率增加了计算量，前端参数量保持不变。
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
 
 前端训练结束后，入口会自动调用[纠偏脚本](retrain_heads.py)。当前配置按区域均衡抽取 128 组训练样本拟合纠偏头，再用独立的 16 组样本校准。纠偏头的参数另计。
 
 ## 在 910B3 上开始训练
 
+<<<<<<< HEAD
 > **无需提前下载 ResNet 权重，也无需创建权重目录。** 下方的 `--branch feedback` 命令使用仓库自带的[残差编码器](skydiffusion-main/bev/residual_encoder.py)和[多视角 Transformer](skydiffusion-main/bev/mv_transformer.py)。从头训练时，两者在本地随机初始化。准备好环境和 WHU-OMVS 数据集后即可离线启动训练。
 
 1. **准备环境**。已有环境按[训练指南](ASCEND_910B.md)第 1.1、1.3 节操作，首次部署按第 1.2、1.3 节操作。仓库提供 [`.env.example`](.env.example)，本地 `.env` 不提交到 Git。
 2. **放置数据**。默认目录为 `skydiffusion-main/datasets/WHU_OMVS/`。已有数据时，将 `WHU_ROOT` 指向包含 `train/` 和 `test/` 的目录，按指南第 2 节完成检查。
 3. **启动联合训练**。在含有 [`train_910b.py`](train_910b.py) 的仓库根目录执行下方命令。新训练默认使用 `large` 的 4,306 组样本。需要原有 48 组小清单时可显式指定 `--split small`。
+=======
+1. **准备环境**。已有环境按[训练指南](ASCEND_910B.md)第 1.1、1.3 节操作，首次部署按第 1.2、1.3 节操作。仓库提供 [`.env.example`](.env.example)，本地 `.env` 不提交到 Git。
+2. **放置数据**。默认目录为 `skydiffusion-main/datasets/WHU_OMVS/`。已有数据时，将 `WHU_ROOT` 指向包含 `train/` 和 `test/` 的目录，按指南第 2 节完成检查。
+3. **启动联合训练**。在含有 [`train_910b.py`](train_910b.py) 的仓库根目录执行下方命令。请保留 **`--split large`**，省略它会使用原来的 48 组小清单。
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
 
 ```bash
 python train_910b.py \
   --device npu \
   --branch feedback \
+<<<<<<< HEAD
+=======
+  --split large \
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
   --resolution native \
   --batch-size 4 \
   --num-workers 1 \
   --epochs 100 \
+<<<<<<< HEAD
   --out runs/whu_joint_mvt_voxel
+=======
+  --out runs/whu_joint
+>>>>>>> 6e10e5dedf6563ddf3d0322660b837cac2152b75
 ```
 
 新训练需使用尚不存在的输出目录。`front.pt` 保存验证最优的前端，`last.pt` 用于续训，`metrics.jsonl` 记录每轮指标，`heads/` 保存纠偏结果。训练完成后，终端会打印调用[预测脚本](predict_v64.py)的命令。
