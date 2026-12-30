@@ -14,6 +14,10 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
+try:
+    from torch.func import functional_call
+except ImportError:  # PyTorch 1.12/1.13 CUDA environments
+    from torch.nn.utils.stateless import functional_call
 
 from . import runtime
 from .baseline import pixel_rays
@@ -133,7 +137,7 @@ class GuidedVoxelGaussian(nn.Module):
             if torch.is_grad_enabled():
                 # Retain the same weights when checkpoint replay is used with
                 # a temporary parameter mapping (torch.func.functional_call).
-                score = partial(torch.func.functional_call, score, dict(score.named_parameters()))
+                score = partial(functional_call, score, dict(score.named_parameters()))
                 pool = partial(checkpoint, pool, use_reentrant=False, preserve_rng_state=False)
             pooled = torch.cat([
                 pool(encoded, source_prob, depth_values, grid[:, i:i+rows],
@@ -191,7 +195,7 @@ class GuidedVoxelGaussian(nn.Module):
         if inputs[0].shape[0] <= _MAX_SPLATS:
             return module(torch.cat(inputs, dim=1))
         if torch.is_grad_enabled():
-            module = partial(torch.func.functional_call, module, dict(module.named_parameters()))
+            module = partial(functional_call, module, dict(module.named_parameters()))
 
         def block(*part):
             return module(torch.cat(part, dim=1))

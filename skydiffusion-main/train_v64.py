@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from time import perf_counter
 
 os.environ.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -28,7 +29,7 @@ from bev.output_blend import _features
 from bev.output_blend_model import OutputBlendModel, support_weighted_predictions
 from bev.paths import PROJECT as ROOT, SPLITS, VAL_MANIFEST, project_path, train_manifest
 from bev.resolution import RESOLUTIONS, state_hw
-from bev.runtime import add_device_argument, configure_device
+from bev.runtime import add_device_argument, configure_device, synchronize
 from bev.scratch import build_scratch, scratch_config
 from bev.source_depth import source_depth_loss
 from bev.training_data import JointTrainingDataset, make_loader
@@ -141,7 +142,7 @@ def initialize_from_v64(net, checkpoint):
 
 
 def on_device(data, device):
-    return {k: v.to(device) for k, v in data.items()}
+    return {k: v.to(device, non_blocking=device == "cuda") for k, v in data.items()}
 
 
 def objective(net, x, y, *, coarse_weight=DEFAULT_COARSE_DEPTH_WEIGHT, metrics=None):
@@ -329,7 +330,12 @@ def train(args, out):
             training=[rec["sample_id"] for rec in train_ds.samples[:len(loader.sampler)]],
             validation=[rec["sample_id"] for rec in val_ds.samples]),
             indent=2, default=str), encoding="utf-8")
+    timed_seconds = 0.
     for epoch in range(start + 1, args.epochs + 1):
+        synchronize(args.device)
+        if args.device == "cuda":
+            torch.cuda.reset_peak_memory_stats()
+        started = perf_counter()
         loader.sampler.epoch = epoch
         net.train()
         seen = 0
@@ -357,7 +363,11 @@ def train(args, out):
                 print(f"Epoch {epoch}/{args.epochs}  {j}/{len(loader)}  samples={seen}  loss={loss.item():.6f}  "
                       f"RGB MSE={mse.item():.6f}", flush=True)
         optimizer.zero_grad(set_to_none=True)
+        synchronize(args.device)
+        train_end = perf_counter()
         rows = validate(net, val_ds, args.device, args.smoke)
+        synchronize(args.device)
+        val_end = perf_counter()
         score = sum(rows.values()) / len(rows)
         if not math.isfinite(score):
             raise RuntimeError("Non-finite validation score")
@@ -367,8 +377,6 @@ def train(args, out):
         print("Training geometry:", report["train_geometry"], flush=True)
         if args.device in ("cuda", "npu"):
             report["peak_mib"] = round(getattr(torch, args.device).max_memory_allocated() / 2 ** 20)
-        with (out / "metrics.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(report, allow_nan=False) + "\n")
         print(f"Area2 front PSNR ({len(rows)} images, before moves): {score:.4f} dB", flush=True)
         weights = dict(kind="whu_v64_joint", model=net.state_dict(), epoch=epoch,
                        seed=args.seed, smoke=args.smoke, front_psnr=score,
@@ -383,6 +391,22 @@ def train(args, out):
             best = score
             save_atomic(out / "front.pt", weights)
         save_atomic(out / "last.pt", dict(**weights, optimizer=optimizer.state_dict(), best=best))
+        # Include validation and checkpoint I/O in wall time, but not in training throughput.
+        elapsed = perf_counter() - started
+        report.update(train_seconds=train_end - started, val_seconds=val_end - train_end,
+                      epoch_seconds=elapsed, samples_per_second=seen / (train_end - started))
+        with (out / "metrics.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(report, allow_nan=False) + "\n")
+        timing = (f"Epoch {epoch}/{args.epochs}: train {report['train_seconds']:.2f}s "
+                  f"({report['samples_per_second']:.2f} samples/s), val {report['val_seconds']:.2f}s, "
+                  f"total {elapsed:.2f}s")
+        if "peak_mib" in report:
+            timing += f", peak {report['peak_mib']} MiB"
+        # The first epoch of each invocation includes worker startup and kernel warm-up.
+        if epoch > start + 1:
+            timed_seconds += elapsed
+            timing += f", mean after warm-up {timed_seconds / (epoch - start - 1):.2f}s/epoch"
+        print(timing, flush=True)
     return config is not None
 
 
@@ -408,6 +432,7 @@ def main():
     init.add_argument("--init-front", type=Path, help="Legacy transfer from an original V6.4 front.pt")
     add_device_argument(p)
     p.add_argument("--smoke", action="store_true", help="Two updates and a tiny correction-head fit")
+    p.add_argument("--front-only", action="store_true", help="Stop after the front-end checkpoints")
     dest = p.add_mutually_exclusive_group()
     dest.add_argument("--out", type=Path)
     dest.add_argument("--resume", type=Path, help="Resume an interrupted run from its last complete epoch")
@@ -448,6 +473,9 @@ def main():
     print("Run:", out, flush=True)
     torch.set_num_threads(1)
     from_raw = train(args, out)
+    if args.front_only:
+        print("Front-end completed:", out, flush=True)
+        return
     if args.device in ("cuda", "npu"):
         getattr(torch, args.device).empty_cache()
     heads = out / ("heads_" + datetime.now().strftime("%H%M%S_%f"))

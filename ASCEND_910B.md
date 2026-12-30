@@ -60,6 +60,7 @@ whu_root_before_load="${WHU_ROOT:-}"
 set -a
 source .env
 set +a
+export SKY_DEVICE=npu
 if [ -n "$whu_root_before_load" ]; then
   export WHU_ROOT="$whu_root_before_load"
 fi

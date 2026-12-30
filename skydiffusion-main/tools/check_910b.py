@@ -27,18 +27,24 @@ def check_backend(device):
     if device == "npu":
         print("torch-npu", version("torch-npu"), "CANN", os.getenv("ASCEND_HOME_PATH", "unknown"))
     print("Device", device, device_name(device))
+    if device == "cuda":
+        free, total = torch.cuda.mem_get_info()
+        print(f"CUDA {torch.version.cuda}, visible device {torch.cuda.current_device()}, "
+              f"free {free / 2**30:.1f} / {total / 2**30:.1f} GiB")
     x = torch.ones(8, 8, device=device, requires_grad=True)
     (x @ x).sum().backward()
     synchronize(device)
     if x.device.type != device or not torch.allclose(x.grad.cpu(), torch.full((8, 8), 16.)):
         raise RuntimeError("Matrix multiplication or backward failed")
+    exr = next((s.strip() for s in cv2.getBuildInformation().splitlines() if "OpenEXR" in s), "")
+    print("OpenCV", cv2.__version__, exr or "EXR support unknown")
+    if not exr or "NO" in exr.upper():
+        raise SystemExit("This OpenCV build cannot read EXR depth. See requirements-910b.txt.")
 
 
 def check_data(full, split, hw, *, legacy_depth=False):
     print("WHU_ROOT", WHU_ROOT)
     print(f"WHU RGB {hw[1]}x{hw[0]}")
-    print("OpenCV", cv2.__version__, next((s.strip() for s in cv2.getBuildInformation().splitlines()
-                                          if "OpenEXR" in s), "EXR support unknown"))
     replica = PROJECT.parent / "results/gs_pair_rank_20261214/replica/replica2.json"
     for name, manifest, count in (
         ("train", train_manifest(split), 48 if split == "small" else None),
@@ -89,11 +95,15 @@ def main():
     parser.add_argument("--legacy-depth", action="store_true",
                         help="Check an older run that used only EXR depth labels")
     parser.add_argument("--resolution", choices=tuple(RESOLUTIONS), default="native")
-    parser.add_argument("--all", action="store_true", help="Decode every group instead of the first of each split")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="Decode every group instead of the first of each split")
+    mode.add_argument("--backend-only", action="store_true", help="Check device and OpenEXR without data or models")
     args = parser.parse_args()
     configure_device(parser, args.device)
     torch.set_num_threads(1)
     check_backend(args.device)
+    if args.backend_only:
+        return
     check_data(args.all, args.split, RESOLUTIONS[args.resolution], legacy_depth=args.legacy_depth)
     for strength in (None, 0.):
         model = build_scratch(scratch_config(), strength)

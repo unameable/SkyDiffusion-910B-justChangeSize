@@ -1,4 +1,4 @@
-"""Device selection and differentiable camera geometry for WHU on Ascend."""
+"""Device selection and differentiable camera geometry for CUDA, Ascend and CPU."""
 import os
 
 import torch
@@ -30,7 +30,11 @@ def configure_device(parser, device):
             parser.error('Ascend NPU unavailable. Check npu-smi info, CANN and device visibility, '
                          'or explicitly pass --device cpu.')
     elif device == 'cuda' and not torch.cuda.is_available():
-        parser.error('CUDA unavailable. Check your CUDA installation or pass --device cpu.')
+        if torch.version.cuda is None:
+            parser.error(f'PyTorch {torch.__version__} has no CUDA support. '
+                         'Activate an environment with CUDA-enabled PyTorch.')
+        parser.error(f'CUDA {torch.version.cuda} unavailable. Check nvidia-smi, the driver '
+                     'and CUDA_VISIBLE_DEVICES in this environment.')
     return device
 
 

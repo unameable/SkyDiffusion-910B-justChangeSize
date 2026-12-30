@@ -48,10 +48,11 @@ def make_loader(dataset, args):
     count = min(len(dataset), 2 * args.batch_size) if args.smoke else len(dataset)
     options = {}
     if args.num_workers:
-        # Do not fork a process which has initialized the Ascend runtime.
+        # Do not fork after the accelerator runtime has been initialized.
         options.update(multiprocessing_context="spawn", worker_init_fn=_init_worker,
                        prefetch_factor=args.prefetch_factor, persistent_workers=not args.smoke)
     return DataLoader(dataset, batch_size=args.batch_size,
                       sampler=EpochSampler(count, args.seed), drop_last=False,
+                      pin_memory=getattr(args, "device", None) == "cuda",
                       num_workers=args.num_workers, generator=torch.Generator().manual_seed(args.seed),
                       **options)

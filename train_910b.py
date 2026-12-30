@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-command training entry for the SkyDiffusion 910B3 64GB package.
+"""Train SkyDiffusion on one NVIDIA CUDA GPU or Ascend 910B3 NPU.
 
 Run this file from the package root. It loads .env, checks the selected backend
 and data inventory, then calls the existing train_v64.py entry. No archived
@@ -8,8 +8,9 @@ weights are used.
 New runs use the large WHU manifest and native 768x384 images by default.
 Use --split small for the original 48 groups and --resolution legacy for 192x96.
 
-Examples (after activating the Python/CANN environment):
-    python train_910b.py
+Examples (after activating the Python environment):
+    python train_910b.py --device cuda --epochs 20 --front-only
+    python train_910b.py --device npu
     python train_910b.py --split small --batch-size 4 --num-workers 1 --epochs 1
     python train_910b.py --branch v64 --epochs 100
     python train_910b.py --resume runs/feedback_...
@@ -72,61 +73,6 @@ def load_env_file(path: Path) -> None:
         if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
             value = value[1:-1]
         os.environ.setdefault(key, value)
-
-
-def check_runtime(device: str) -> None:
-    import torch
-
-    if device == "npu":
-        try:
-            import torch_npu  # noqa: F401
-        except Exception as exc:  # ImportError, OSError, RuntimeError
-            raise SystemExit(
-                "Cannot import torch_npu. Source the CANN environment and activate the "
-                f"sky910b environment before running this entry ({exc})."
-            ) from exc
-        if not torch.npu.is_available():
-            raise SystemExit(
-                "Ascend NPU is unavailable. Check npu-smi info, CANN and the container's "
-                "device visibility, or run with --device cpu for a diagnostic check."
-            )
-
-    try:
-        x = torch.ones(8, 8, device=device, requires_grad=True)
-        (x @ x).sum().backward()
-        if device != "cpu":
-            getattr(torch, device).synchronize()
-        if x.device.type != device or not torch.allclose(
-            x.grad.cpu(), torch.full((8, 8), 16.0)
-        ):
-            raise RuntimeError("matrix multiplication or backward failed")
-    except Exception as exc:
-        raise SystemExit(f"Backend check failed on {device}: {exc}") from exc
-
-    print(f"Python {sys.version.split()[0]}; torch {torch.__version__}; device {device}")
-    if device == "npu":
-        from importlib.metadata import version
-
-        print(
-            f"torch-npu {version('torch-npu')}; CANN {os.getenv('ASCEND_HOME_PATH', 'unknown')}"
-        )
-
-
-def check_openexr() -> None:
-    try:
-        import cv2
-    except Exception as exc:
-        raise SystemExit(f"Cannot import cv2: {exc}") from exc
-    line = next(
-        (item.strip() for item in cv2.getBuildInformation().splitlines() if "OpenEXR" in item),
-        "",
-    )
-    print(f"OpenCV {cv2.__version__}; {line or 'OpenEXR support unknown'}")
-    if "OpenEXR" not in line or "NO" in line:
-        raise SystemExit(
-            "This OpenCV build cannot read EXR depth. Install opencv-python-headless==4.11.0.86 "
-            "from requirements-910b.txt."
-        )
 
 
 def resolve_output(args: argparse.Namespace) -> list[tuple[str, Path]]:
@@ -199,6 +145,8 @@ def build_command(args: argparse.Namespace, device: str, branch: str, output: Pa
         command += list(BRANCH_FLAGS[branch]) + ["--out", str(output)]
     if args.smoke:
         command.append("--smoke")
+    if args.front_only:
+        command.append("--front-only")
     return command
 
 
@@ -229,9 +177,9 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
         "--device",
-        choices=("npu", "cpu"),
-        default=os.environ.get("SKY_DEVICE", "npu"),
-        help="backend (default: SKY_DEVICE from .env)",
+        choices=("cuda", "npu", "cpu"),
+        default=os.environ.get("SKY_DEVICE", "cuda"),
+        help="backend (overrides SKY_DEVICE, default: %(default)s)",
     )
     parser.add_argument("--out", type=Path,
                         help="new output directory; with --branch both this is the parent directory")
@@ -239,12 +187,17 @@ def main() -> int:
                         help="existing training directory with last.pt and no completed heads/")
     parser.add_argument("--smoke", action="store_true",
                         help="short two-update test; not a substitute for training")
+    parser.add_argument("--front-only", action="store_true",
+                        help="skip correction heads after validation and checkpointing; allows later resume")
     parser.add_argument("--dry-run", action="store_true",
                         help="print commands and output paths without checking or training")
     parser.add_argument("--full-check", action="store_true",
                         help="run the complete data/model self-check before training")
     args = parser.parse_args()
 
+    if args.device not in ("cuda", "npu", "cpu"):
+        parser.error(f"Invalid SKY_DEVICE={args.device!r}. Choose cuda, npu or cpu.")
+    os.environ["SKY_DEVICE"] = args.device
     if args.epochs < 1:
         parser.error("--epochs must be positive")
     if not (args.lr > 0 and args.dav_lr > 0):
@@ -272,21 +225,16 @@ def main() -> int:
         print("Checking package inventory...")
         # Older runs retain their original EXR-only supervision when resumed.
         mask_options = [] if args.use_depth_masks else ["--legacy-depth"]
-        subprocess.run(
-            [sys.executable, "-B", str(DATA_CHECK), "--check", "--split", args.split, *mask_options],
-            cwd=ROOT,
-            check=True,
-        )
-        check_openexr()
-        check_runtime(args.device)
-        if args.full_check:
-            print("Running full self-check...")
-            subprocess.run(
-                [sys.executable, "-B", str(FULL_CHECK), "--device", args.device, "--all",
-                 "--split", args.split, "--resolution", args.resolution, *mask_options],
-                cwd=ROOT,
-                check=True,
-            )
+        # Let the preflight process release its CUDA context before the trainer starts.
+        checks = [
+            [str(DATA_CHECK), "--check", "--split", args.split, *mask_options],
+            [str(FULL_CHECK), "--device", args.device, "--all" if args.full_check else "--backend-only",
+             "--split", args.split, "--resolution", args.resolution, *mask_options],
+        ]
+        for check in checks:
+            result = subprocess.run([sys.executable, "-B", *check], cwd=ROOT)
+            if result.returncode:
+                return result.returncode
 
     for branch, output, command in commands:
         print(f"\nBranch: {branch}")
@@ -307,6 +255,9 @@ def main() -> int:
         print("\nTraining finished.")
         for branch, output, _ in commands:
             print(f"  {branch}: {output}")
+        if args.front_only:
+            print("Skipped correction heads (--front-only).")
+            return 0
         prediction = [
             sys.executable,
             "-B",

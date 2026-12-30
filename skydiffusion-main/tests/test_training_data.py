@@ -1,6 +1,6 @@
 """Regression tests for streaming, split isolation and resume options."""
 import argparse
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import torch
 import train_910b
+import train_v64
 from bev.data_options import add_data_options, resolve_data_options, split_digest, validate_training_split
 from bev.paths import SPLITS, WHU_ROOT, train_manifest
 from bev.training_data import EpochSampler, JointTrainingDataset, make_loader
@@ -53,6 +54,12 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(sorted(torch.cat(batches).tolist()), dataset)
         opts.smoke = True
         self.assertEqual([len(b) for b in make_loader(dataset, opts)], [4, 4])
+
+    def test_only_cuda_pins_loader_memory(self):
+        opts = self.options("--num-workers", "0")
+        for device in ("cpu", "npu", "cuda"):
+            opts.device = device
+            self.assertEqual(make_loader(range(5), opts).pin_memory, device == "cuda")
 
     def test_bundled_samples_stay_on_cpu(self):
         ds = JointTrainingDataset(WHU_ROOT / "train/train", train_manifest("small"), "train")
@@ -101,6 +108,47 @@ class StreamingTests(unittest.TestCase):
             train_910b.load_env_file(train_910b.ROOT / ".env.example")
             self.assertEqual(self.options().whu_root, "mounted_data")
             self.assertEqual(self.options("--whu-root", "other").whu_root, "other")
+
+
+class LauncherTests(unittest.TestCase):
+    def launch(self, *args):
+        output = StringIO()
+        with patch.dict(os.environ, SKY_DEVICE="npu"), patch.object(train_910b, "load_env_file"), \
+                patch.object(sys, "argv", ["train_910b.py", *args]), \
+                patch.object(train_910b.subprocess, "run") as run, redirect_stdout(output):
+            run.return_value.returncode = 0
+            self.assertEqual(train_910b.main(), 0)
+        return [call.args[0] for call in run.call_args_list], output.getvalue()
+
+    def test_cuda_overrides_old_npu_setting_and_skips_heads(self):
+        commands, log = self.launch("--device", "cuda", "--epochs", "20", "--front-only")
+        inventory, check, train = commands
+        self.assertIn("--check", inventory)
+        for command in (check, train):
+            self.assertEqual(command[command.index("--device") + 1], "cuda")
+        self.assertIn("--backend-only", check)
+        self.assertEqual(train[train.index("--epochs") + 1], "20")
+        self.assertIn("--front-only", train)
+        self.assertNotIn("Prediction example", log)
+
+    def test_npu_full_check_and_cpu_dry_run(self):
+        commands, log = self.launch("--full-check")
+        self.assertIn("--all", commands[1])
+        self.assertIn("npu", commands[2])
+        self.assertNotIn("--front-only", commands[2])
+        self.assertIn("Prediction example", log)
+        commands, log = self.launch("--device", "cpu", "--dry-run")
+        self.assertFalse(commands)
+        self.assertIn("--device cpu", log)
+
+    def test_front_only_returns_before_head_subprocess(self):
+        with tempfile.TemporaryDirectory() as directory:
+            argv = ["train_v64.py", "--device", "cpu", "--front-only", "--out", str(Path(directory) / "run")]
+            with patch.object(sys, "argv", argv), patch.object(train_v64, "train") as train, \
+                    patch.object(train_v64.subprocess, "run") as run, redirect_stdout(StringIO()):
+                train_v64.main()
+            train.assert_called_once()
+            run.assert_not_called()
 
 
 if __name__ == "__main__":
